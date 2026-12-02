@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /checkout
+Disallow: /payment/
+Disallow: /chat
+Disallow: /admin/
+
+Sitemap: https://www.linandscorp.example.com/sitemap.xml

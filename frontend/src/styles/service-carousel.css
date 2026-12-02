@@ -1,0 +1,34 @@
+.service-carousel-stage {
+  perspective: 1650px;
+  perspective-origin: 50% 46%;
+}
+
+.service-carousel-track {
+  transform-style: preserve-3d;
+}
+
+.perspective-service-card {
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  will-change: transform, opacity;
+  box-shadow:
+    0 24px 60px -18px rgba(20, 36, 59, 0.14),
+    0 6px 18px -4px rgba(20, 36, 59, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.perspective-service-card--inactive {
+  box-shadow:
+    0 14px 34px -14px rgba(20, 36, 59, 0.1),
+    0 4px 12px -4px rgba(20, 36, 59, 0.04);
+}
+
+.service-glass-modal {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(28px) saturate(140%);
+  -webkit-backdrop-filter: blur(28px) saturate(140%);
+  border: 1px solid rgba(229, 231, 235, 0.9);
+  box-shadow:
+    0 30px 70px -16px rgba(20, 36, 59, 0.2),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}

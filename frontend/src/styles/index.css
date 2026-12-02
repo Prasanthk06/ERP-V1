@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    color: #1e293b;
+    background-color: #ffffff;
+    scroll-behavior: smooth;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: 'Manrope', 'Inter', system-ui, sans-serif;
+    letter-spacing: -0.02em;
+    color: #0b1b35;
+  }
+
+  :focus-visible {
+    outline: 2px solid #1d4ed8;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.font-architectural {
+  font-family: 'Barlow Condensed', 'Manrope', system-ui, sans-serif;
+}
+
+.editorial-vertical-columns {
+  background-image: linear-gradient(
+    to right,
+    rgba(15, 23, 42, 0.045) 1px,
+    transparent 1px
+  );
+  background-size: calc(100% / 8) 100%;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ribbonFloat {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) scale(1.006);
+  }
+}
+
+@keyframes sheenSlide {
+  0% {
+    stroke-dashoffset: 620;
+    opacity: 0.25;
+  }
+  50% {
+    opacity: 0.8;
+  }
+  100% {
+    stroke-dashoffset: -620;
+    opacity: 0.25;
+  }
+}
+
+@keyframes drawLine {
+  from {
+    stroke-dashoffset: 180;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.animate-ribbon-float {
+  animation: ribbonFloat 7s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-sheen-slide {
+  stroke-dasharray: 180 440;
+  animation: sheenSlide 8s linear infinite;
+}
+
+.animate-draw-line {
+  stroke-dasharray: 180;
+  animation: drawLine 1.1s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}

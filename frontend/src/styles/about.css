@@ -1,0 +1,55 @@
+.about-page-root {
+  background-color: #ffffff;
+  color: #14243b;
+}
+
+.about-architectural-grid {
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+  background-size: 96px 96px;
+}
+
+.about-light-grid {
+  background-image: linear-gradient(
+    to right,
+    rgba(20, 36, 59, 0.045) 1px,
+    transparent 1px
+  );
+  background-size: calc(100% / 6) 100%;
+}
+
+.about-glass-header {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(18px) saturate(140%);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+}
+
+.about-glass-card {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(248, 250, 252, 0.92) 100%
+  );
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow:
+    0 20px 44px -22px rgba(11, 27, 53, 0.14),
+    0 4px 12px -4px rgba(11, 27, 53, 0.05);
+}
+
+.about-dossier-surface {
+  background: linear-gradient(155deg, #0d1629 0%, #070c17 62%, #04070e 100%);
+  box-shadow:
+    0 30px 64px -24px rgba(3, 6, 16, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.about-dark-glass-panel {
+  background: radial-gradient(
+    120% 100% at 50% 0%,
+    rgba(40, 85, 255, 0.14) 0%,
+    rgba(9, 11, 16, 0.96) 55%,
+    #030303 100%
+  );
+}

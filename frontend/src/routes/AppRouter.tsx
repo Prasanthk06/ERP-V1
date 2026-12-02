@@ -1,0 +1,80 @@
+import React, { Suspense, lazy } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import { LoadingSpinner } from '@/components/common/LoadingSpinner';
+import { ProtectedAdminRoute } from '@/components/dashboard/ProtectedAdminRoute';
+import { AdminLayout } from '@/components/dashboard/AdminLayout';
+import { HomePage } from '@/pages/public/HomePage';
+
+const AboutPage = lazy(() =>
+  import('@/pages/public/AboutPage').then((m) => ({ default: m.AboutPage }))
+);
+const CheckoutPage = lazy(() =>
+  import('@/pages/checkout/CheckoutPage').then((m) => ({ default: m.CheckoutPage }))
+);
+const PaymentStatusPage = lazy(() =>
+  import('@/pages/payment/PaymentStatusPage').then((m) => ({ default: m.PaymentStatusPage }))
+);
+const ChatbotPage = lazy(() =>
+  import('@/pages/chatbot/ChatbotPage').then((m) => ({ default: m.ChatbotPage }))
+);
+const AdminLoginPage = lazy(() =>
+  import('@/pages/admin/AdminLoginPage').then((m) => ({ default: m.AdminLoginPage }))
+);
+const AdminDashboardPage = lazy(() =>
+  import('@/pages/admin/AdminDashboardPage').then((m) => ({ default: m.AdminDashboardPage }))
+);
+const AdminCustomersPage = lazy(() =>
+  import('@/pages/admin/AdminCustomersPage').then((m) => ({ default: m.AdminCustomersPage }))
+);
+const AdminServicesPage = lazy(() =>
+  import('@/pages/admin/AdminServicesPage').then((m) => ({ default: m.AdminServicesPage }))
+);
+const AdminOrdersPage = lazy(() =>
+  import('@/pages/admin/AdminOrdersPage').then((m) => ({ default: m.AdminOrdersPage }))
+);
+const AdminPaymentsPage = lazy(() =>
+  import('@/pages/admin/AdminPaymentsPage').then((m) => ({ default: m.AdminPaymentsPage }))
+);
+const AdminOnboardingPage = lazy(() =>
+  import('@/pages/admin/AdminOnboardingPage').then((m) => ({ default: m.AdminOnboardingPage }))
+);
+const AdminConversationsPage = lazy(() =>
+  import('@/pages/admin/AdminConversationsPage').then((m) => ({ default: m.AdminConversationsPage }))
+);
+const AdminSettingsPage = lazy(() =>
+  import('@/pages/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage }))
+);
+const NotFoundPage = lazy(() =>
+  import('@/pages/public/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
+
+export const AppRouter: React.FC = () => {
+  return (
+    <Suspense fallback={<LoadingSpinner fullScreen label="Loading Lin and S Corporation..." />}>
+      <Routes>
+        <Route path="/" element={<HomePage />} />
+        <Route path="/about" element={<AboutPage />} />
+        <Route path="/checkout" element={<CheckoutPage />} />
+        <Route path="/payment/status" element={<PaymentStatusPage />} />
+        <Route path="/chat" element={<ChatbotPage />} />
+
+        <Route path="/admin/login" element={<AdminLoginPage />} />
+        <Route element={<ProtectedAdminRoute />}>
+          <Route element={<AdminLayout />}>
+            <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
+            <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/admin/customers" element={<AdminCustomersPage />} />
+            <Route path="/admin/services" element={<AdminServicesPage />} />
+            <Route path="/admin/orders" element={<AdminOrdersPage />} />
+            <Route path="/admin/payments" element={<AdminPaymentsPage />} />
+            <Route path="/admin/onboarding" element={<AdminOnboardingPage />} />
+            <Route path="/admin/conversations" element={<AdminConversationsPage />} />
+            <Route path="/admin/settings" element={<AdminSettingsPage />} />
+          </Route>
+        </Route>
+
+        <Route path="*" element={<NotFoundPage />} />
+      </Routes>
+    </Suspense>
+  );
+};

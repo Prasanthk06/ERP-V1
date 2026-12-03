@@ -4,6 +4,7 @@ import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { ProtectedAdminRoute } from '@/components/dashboard/ProtectedAdminRoute';
 import { AdminLayout } from '@/components/dashboard/AdminLayout';
 import { HomePage } from '@/pages/public/HomePage';
+import { InvoicePage } from '@/pages/invoice/InvoicePage';
 
 const AboutPage = lazy(() =>
   import('@/pages/public/AboutPage').then((m) => ({ default: m.AboutPage }))
@@ -57,6 +58,7 @@ export const AppRouter: React.FC = () => {
         <Route path="/checkout" element={<CheckoutPage />} />
         <Route path="/payment/status" element={<PaymentStatusPage />} />
         <Route path="/chat" element={<ChatbotPage />} />
+        <Route path="/invoice/:token"element={<InvoicePage />}/>
 
         <Route path="/admin/login" element={<AdminLoginPage />} />
         <Route element={<ProtectedAdminRoute />}>

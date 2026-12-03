@@ -68,13 +68,36 @@ export const apiClient = axios.create({
   },
 });
 
-apiClient.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = getStoredAdminToken();
-  if (token && config.url?.startsWith('/admin')) {
-    config.headers.Authorization = `Bearer ${token}`;
+apiClient.interceptors.request.use(
+  (config: InternalAxiosRequestConfig) => {
+
+    const token = getStoredAdminToken();
+
+    const url = config.url ?? '';
+
+    const employeeEndpoint =
+      url.startsWith('/admin/') ||
+      url.startsWith('/agent/') ||
+      url === '/auth/me' ||
+      (
+        url.startsWith('/invoices') &&
+        !url.startsWith('/invoices/public/')
+      );
+
+    if (
+      token &&
+      employeeEndpoint &&
+      !config.headers.Authorization
+    ) {
+
+      config.headers.Authorization = `Bearer ${token}`;
+
+    }
+
+    return config;
+
   }
-  return config;
-});
+);
 
 apiClient.interceptors.response.use(
   (response) => response,

@@ -1,783 +1,1144 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { motion } from 'motion/react';
+
+import React, {
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+import { LiveSupportPanel } from '@/components/support/LiveSupportPanel';
+import { Link } from 'react-router-dom';
+
 import {
-  AlertCircle,
   Bot,
-  Check,
-  CheckCircle2,
-  Copy,
-  Headphones,
-  Info,
-  Lock,
-  RefreshCw,
-  Send,
-  Square,
   User,
+  Send,
+  Headphones,
+  Monitor,
+  MousePointer2,
+  CheckCircle2,
+  Clock,
+  AlertCircle,
 } from 'lucide-react';
+
 import { toast } from 'sonner';
+
 import { BrandLogo } from '@/components/common/BrandLogo';
-import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { Button } from '@/components/ui/Button';
-import { Badge } from '@/components/ui/Badge';
-import { ChatMarkdown } from '@/components/chatbot/ChatMarkdown';
-import { HumanEscalationModal } from '@/components/chatbot/HumanEscalationModal';
-import { env } from '@/config/env';
+
 import {
-  AI_SUGGESTED_FOLLOWUPS,
-  PROVISIONAL_ONBOARDING_QUESTIONS,
-} from '@/constants/onboarding.constants';
-import { useReducedMotionPreference } from '@/hooks/useReducedMotionPreference';
-import { chatbotService } from '@/services/chatbot.service';
-import { onboardingService } from '@/services/onboarding.service';
-import { paymentService } from '@/services/payment.service';
-import { useAppStore } from '@/store/useAppStore';
-import type { ChatMessage, OnboardingQuestion, OnboardingSession } from '@/types/domain.types';
-import { cn } from '@/utils/cn';
-import { formatDateTime } from '@/utils/formatters';
+  guestOnboardingService,
+} from '@/services/onboarding.service';
+
+import type {
+  GuestIntake,
+  GuestRegistration,
+  GuestSupportSession,
+  SupportMode,
+} from '@/services/onboarding.service';
+
+// ==================== TYPES ====================
+
+type QuestionField = keyof GuestIntake;
+
+interface IntakeQuestion {
+  field: QuestionField;
+  prompt: string;
+  placeholder: string;
+  inputType: string;
+}
+
+interface AnswerRecord {
+  field: QuestionField;
+  prompt: string;
+  answer: string;
+}
+
+// ==================== FIVE QUESTIONS ====================
+
+const QUESTIONS: IntakeQuestion[] = [
+
+  {
+    field: 'name',
+    prompt: 'What is your full name?',
+    placeholder: 'Enter your full name',
+    inputType: 'text',
+  },
+
+  {
+    field: 'email',
+    prompt: 'What is your email address?',
+    placeholder: 'example@email.com',
+    inputType: 'email',
+  },
+
+  {
+    field: 'phone',
+    prompt: 'What is your contact number?',
+    placeholder: '+919876543210',
+    inputType: 'tel',
+  },
+
+  {
+    field: 'category',
+    prompt: 'Which service do you require assistance with?',
+    placeholder: 'Select a service',
+    inputType: 'select',
+  },
+
+  {
+    field: 'issue',
+    prompt: 'Please describe the technical issue you are experiencing.',
+    placeholder: 'Describe your issue in detail...',
+    inputType: 'textarea',
+  },
+
+];
+
+// ==================== SUPPORT MODES ====================
+
+const SUPPORT_MODES = [
+
+  {
+    value: 'VOICE' as const,
+    title: 'Voice Assistance',
+    description:
+      'Speak directly with our technical support employee.',
+    icon: Headphones,
+  },
+
+  {
+    value: 'SCREEN_SHARE' as const,
+    title: 'Screen Sharing',
+    description:
+      'Share your screen so our employee can guide you.',
+    icon: Monitor,
+  },
+
+  {
+    value: 'REMOTE_ACCESS' as const,
+    title: 'Remote Assistance',
+    description:
+      'Request hands-on assistance using approved remote support software.',
+    icon: MousePointer2,
+  },
+
+];
+
+// ==================== VALIDATION ====================
+
+function validateAnswer(
+  field: QuestionField,
+  value: string
+): string | null {
+
+  switch (field) {
+
+    case 'name':
+
+      if (value.length < 2 || value.length > 100) {
+        return 'Enter a valid full name.';
+      }
+
+      break;
+
+    case 'email':
+
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) {
+        return 'Enter a valid email address.';
+      }
+
+      break;
+
+    case 'phone':
+
+      if (!/^\+[1-9]\d{7,14}$/.test(value)) {
+        return 'Include the international country code, for example +919876543210.';
+      }
+
+      break;
+
+    case 'category':
+
+      if (!['PRINTER', 'SERVER', 'WIFI'].includes(value)) {
+        return 'Please select a valid service category.';
+      }
+
+      break;
+
+    case 'issue':
+
+      if (value.length < 5 || value.length > 5000) {
+        return 'Describe your issue using 5 to 5000 characters.';
+      }
+
+      break;
+
+  }
+
+  return null;
+
+}
+
+// ==================== CHATBOT PAGE ====================
 
 export const ChatbotPage: React.FC = () => {
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const reducedMotion = useReducedMotionPreference();
 
-  const orderIdParam = searchParams.get('orderId');
-  const sessionIdParam = searchParams.get('sessionId');
+  const [answers, setAnswers] =
+    useState<AnswerRecord[]>([]);
 
-  const storedOrderId = useAppStore((s) => s.verifiedOrderId);
-  const storedSessionId = useAppStore((s) => s.activeOnboardingSessionId);
-  const setVerifiedOrderId = useAppStore((s) => s.setVerifiedOrderId);
-  const setActiveOnboardingSessionId = useAppStore((s) => s.setActiveOnboardingSessionId);
+  const [answerInput, setAnswerInput] =
+    useState('');
 
-  const effectiveOrderId = orderIdParam || storedOrderId || '';
-  const effectiveSessionId = sessionIdParam || storedSessionId || '';
+  const [error, setError] =
+    useState<string | null>(null);
 
-  useEffect(() => {
-    loadSessionAndHistory(effectiveOrderId, effectiveSessionId);
-    // Only re-initialize when URL parameters change or on initial mount
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [orderIdParam, sessionIdParam]);
+  const [sessionError, setSessionError] =
+    useState<string | null>(null);
 
-  const [initializing, setInitializing] = useState(true);
-  const [gateError, setGateError] = useState<string | null>(null);
-  const [questions, setQuestions] = useState<OnboardingQuestion[]>(PROVISIONAL_ONBOARDING_QUESTIONS);
-  const [session, setSession] = useState<OnboardingSession | null>(null);
+  const [submitting, setSubmitting] =
+    useState(false);
 
-  // Stage 1 input state
-  const [answerInput, setAnswerInput] = useState('');
-  const [inputValidationError, setInputValidationError] = useState<string | null>(null);
-  const [submittingAnswer, setSubmittingAnswer] = useState(false);
-  const [failedAnswerPayload, setFailedAnswerPayload] = useState<{
-    questionId: string;
-    answer: string;
-  } | null>(null);
-  const [isTyping, setIsTyping] = useState(false);
+  const [selectingMode, setSelectingMode] =
+    useState(false);
 
-  // Stage 2 AI state
-  const [aiMessages, setAiMessages] = useState<ChatMessage[]>([]);
-  const [aiPrompt, setAiPrompt] = useState('');
-  const [isStreaming, setIsStreaming] = useState(false);
-  const [streamingDraft, setStreamingDraft] = useState('');
-  const [lastFailedAiPrompt, setLastFailedAiPrompt] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [escalationOpen, setEscalationOpen] = useState(false);
-  const [escalating, setEscalating] = useState(false);
+  const [registration, setRegistration] =
+    useState<GuestRegistration | null>(null);
 
-  const abortRef = useRef<AbortController | null>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const [selectedMode, setSelectedMode] =
+    useState<SupportMode | null>(null);
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' });
-  };
+  const [session, setSession] =
+    useState<GuestSupportSession | null>(null);
 
-  const loadSessionAndHistory = async (targetOrderId: string, targetSessionId: string) => {
-    setInitializing(true);
-    setGateError(null);
-    try {
-      const fetchedQuestions = await onboardingService.getQuestions();
-      setQuestions(fetchedQuestions);
+  const messagesEndRef =
+    useRef<HTMLDivElement>(null);
 
-      let activeSession: OnboardingSession | null = null;
+  const busyRef = useRef(false);
 
-      if (targetOrderId) {
-        const verified = await paymentService.getVerifiedPaymentStatus(targetOrderId);
-        if (verified.paymentStatus !== 'payment_successful') {
-          setGateError(
-            `Order ${verified.orderNumber} has payment status "${verified.paymentStatus}". Onboarding unlocks only after backend-verified payment success.`
-          );
-          setInitializing(false);
-          return;
-        }
-        setVerifiedOrderId(verified.orderId);
-        activeSession = await onboardingService.startSession(verified.orderId);
-      } else if (targetSessionId) {
-        activeSession = await onboardingService.getProgress(targetSessionId);
-      } else {
-        setGateError(
-          'A backend-verified service order is required before accessing the Lin and S Corporation Onboarding Portal.'
-        );
-        setInitializing(false);
-        return;
-      }
+  const currentQuestion =
+    QUESTIONS[answers.length];
 
-      setSession(activeSession);
-      setActiveOnboardingSessionId(activeSession.sessionId);
+  const progress = registration
+    ? 100
+    : Math.round(
+        (answers.length / QUESTIONS.length) * 100
+      );
 
-      const convo = await chatbotService.getConversationHistory(activeSession.sessionId);
-      if (convo) {
-        setAiMessages(convo.messages);
-      }
-    } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Unable to verify onboarding session eligibility.';
-      setGateError(msg);
-    } finally {
-      setInitializing(false);
-    }
-  };
+  const guestToken = registration?.guestToken;
+
+  const sessionStatus = session?.status;
+
+  // ==================== AUTO SCROLL ====================
 
   useEffect(() => {
-    scrollToBottom();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.answers.length, aiMessages.length, streamingDraft, isTyping]);
 
-  const currentQuestion = useMemo(() => {
-    if (!session || session.status === 'completed') return null;
-    return questions[session.answers.length] ?? null;
-  }, [session, questions]);
+    messagesEndRef.current?.scrollIntoView({
+      behavior: 'smooth',
+    });
 
-  const submitQuestionAnswer = async (questionId: string, answerText: string) => {
-    if (!session) return;
-    const trimmed = answerText.trim();
-    if (trimmed.length < 2) {
-      setInputValidationError('Please provide a complete response before continuing.');
+  }, [
+    answers.length,
+    registration,
+    selectedMode,
+    sessionStatus,
+  ]);
+
+  // ==================== SUBMIT ANSWER ====================
+
+  const handleSubmitAnswer = async (
+    event: React.FormEvent
+  ) => {
+
+    event.preventDefault();
+
+    if (!currentQuestion || busyRef.current) {
       return;
     }
 
-    setInputValidationError(null);
-    setFailedAnswerPayload(null);
-    setSubmittingAnswer(true);
-    setIsTyping(true);
+    const value = answerInput.trim();
+
+    const validationError = validateAnswer(
+      currentQuestion.field,
+      value
+    );
+
+    if (validationError) {
+
+      setError(validationError);
+
+      return;
+
+    }
+
+    setError(null);
+
+    const updatedAnswers: AnswerRecord[] = [
+
+      ...answers,
+
+      {
+        field: currentQuestion.field,
+        prompt: currentQuestion.prompt,
+        answer: value,
+      },
+
+    ];
+
+    // First four answers stay in React state.
+
+    if (updatedAnswers.length < QUESTIONS.length) {
+
+      setAnswers(updatedAnswers);
+
+      setAnswerInput('');
+
+      return;
+
+    }
+
+    // All five answers are sent together.
+
+    busyRef.current = true;
+
+    setSubmitting(true);
 
     try {
-      const updated = await onboardingService.submitAnswer({
-        sessionId: session.sessionId,
-        questionId,
-        answer: trimmed,
-      });
-      setSession(updated);
+
+      const fields = Object.fromEntries(
+
+        updatedAnswers.map(answer => [
+          answer.field,
+          answer.answer,
+        ])
+
+      );
+
+      const payload: GuestIntake = {
+
+        name: fields.name,
+
+        email: fields.email,
+
+        phone: fields.phone,
+
+        category: fields.category as GuestIntake['category'],
+
+        issue: fields.issue,
+
+      };
+
+      const result =
+        await guestOnboardingService.submit(payload);
+
+      setRegistration(result);
+
+      setAnswers(updatedAnswers);
+
       setAnswerInput('');
-      if (updated.status === 'completed') {
-        toast.success('All five onboarding questions completed.');
-      }
+
+      toast.success(
+        'Customer registration completed successfully.'
+      );
+
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to save your response.';
-      setFailedAnswerPayload({ questionId, answer: trimmed });
-      toast.error(msg);
+
+      const message = err instanceof Error
+        ? err.message
+        : 'Unable to register customer. Please retry.';
+
+      setError(message);
+
     } finally {
-      setSubmittingAnswer(false);
-      setIsTyping(false);
+
+      setSubmitting(false);
+
+      busyRef.current = false;
+
     }
+
   };
 
-  const handleStage1FormSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!currentQuestion) return;
-    await submitQuestionAnswer(currentQuestion.id, answerInput);
+  // ==================== SELECT SUPPORT MODE ====================
+
+  const handleSelectMode = async (
+    mode: SupportMode
+  ) => {
+
+    if (
+      !registration ||
+      busyRef.current ||
+      selectedMode
+    ) {
+      return;
+    }
+
+    busyRef.current = true;
+
+    setSelectingMode(true);
+
+    setError(null);
+
+    try {
+
+      await guestOnboardingService.selectMode(
+        registration.guestToken,
+        mode
+      );
+
+      setSelectedMode(mode);
+
+      toast.success(
+        'Support request submitted successfully.'
+      );
+
+    } catch (err) {
+
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to select support mode.'
+      );
+
+    } finally {
+
+      setSelectingMode(false);
+
+      busyRef.current = false;
+
+    }
+
   };
 
-  const handleSendAiPrompt = async (promptText: string) => {
-    if (!session || session.status !== 'completed') return;
-    const trimmed = promptText.trim();
-    if (!trimmed) return;
+  // ==================== CHECK EMPLOYEE ASSIGNMENT ====================
 
-    setLastFailedAiPrompt(null);
-    setAiPrompt('');
+  useEffect(() => {
 
-    const optimisticUserMsg: ChatMessage = {
-      id: `local-user-${Date.now()}`,
-      role: 'user',
-      stage: 'ai',
-      content: trimmed,
-      timestamp: new Date().toISOString(),
-      status: 'sent',
+    if (
+      !guestToken ||
+      !selectedMode ||
+      sessionStatus === 'CLOSED'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+
+    let inFlight = false;
+
+    let stopped = false;
+
+    const checkSession = async () => {
+
+      if (inFlight || stopped || cancelled) {
+        return;
+      }
+
+      inFlight = true;
+
+      try {
+
+        const result =
+          await guestOnboardingService.getSession(
+            guestToken
+          );
+
+        if (!cancelled) {
+
+          setSession(result);
+
+          setSessionError(null);
+
+          if (result.status === 'CLOSED') {
+            stopped = true;
+          }
+
+        }
+
+      } catch (err) {
+
+        if (!cancelled) {
+
+          setSessionError(
+            err instanceof Error
+              ? err.message
+              : 'Unable to check support status.'
+          );
+
+          // Stop automatic requests after an error.
+
+          stopped = true;
+
+        }
+
+      } finally {
+
+        inFlight = false;
+
+      }
+
     };
 
-    setAiMessages((prev) => [...prev, optimisticUserMsg]);
-    setIsStreaming(true);
-    setStreamingDraft('');
+    void checkSession();
 
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    try {
-      const reply = await chatbotService.sendAiMessage({
-        sessionId: session.sessionId,
-        message: trimmed,
-        signal: controller.signal,
-        onChunk: (partial) => setStreamingDraft(partial),
-      });
-      setStreamingDraft('');
-      setAiMessages((prev) => [...prev, reply]);
-    } catch (err) {
-      setStreamingDraft('');
-      if (err instanceof DOMException && err.name === 'AbortError') {
-        setAiMessages((prev) => [
-          ...prev,
-          {
-            id: `stopped-${Date.now()}`,
-            role: 'system',
-            stage: 'ai',
-            content: 'Response generation stopped.',
-            timestamp: new Date().toISOString(),
-          },
-        ]);
-      } else {
-        setLastFailedAiPrompt(trimmed);
-        toast.error(err instanceof Error ? err.message : 'Failed to reach assistant service.');
-      }
-    } finally {
-      setIsStreaming(false);
-      abortRef.current = null;
-    }
-  };
-
-  const handleStopGeneration = () => {
-    abortRef.current?.abort();
-  };
-
-  const handleCopyMessage = async (id: string, content: string) => {
-    try {
-      await navigator.clipboard.writeText(content);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId(null), 1500);
-    } catch {
-      toast.error('Clipboard access is restricted in this browser.');
-    }
-  };
-
-  const handleEscalate = async (reason: string) => {
-    if (!session) return;
-    setEscalating(true);
-    try {
-      const res = await chatbotService.escalateToHuman({
-        sessionId: session.sessionId,
-        reason,
-      });
-      setAiMessages((prev) => [
-        ...prev,
-        {
-          id: `esc-${Date.now()}`,
-          role: 'system',
-          stage: 'ai',
-          content: `${res.message} (Reference: ${res.escalationId})`,
-          timestamp: new Date().toISOString(),
-        },
-      ]);
-      toast.success('Escalation routed to human support team.');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Could not submit escalation.');
-    } finally {
-      setEscalating(false);
-    }
-  };
-
-  if (initializing) {
-    return <LoadingSpinner fullScreen label="Verifying payment and loading onboarding session..." />;
-  }
-
-  if (gateError || !session) {
-    return (
-      <div className="min-h-screen bg-slate-50">
-        <header className="border-b border-slate-200 bg-white">
-          <div className="mx-auto flex h-20 max-w-container items-center justify-between px-4 sm:px-6 lg:px-8">
-            <Link to="/">
-              <BrandLogo />
-            </Link>
-          </div>
-        </header>
-        <main className="mx-auto max-w-xl px-4 py-16">
-          <div className="border border-slate-200 bg-white p-8 shadow-card">
-            <div className="mb-4 flex h-12 w-12 items-center justify-center border border-amber-200 bg-amber-50 text-amber-700">
-              <Lock className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <h1 className="font-display text-2xl font-bold text-navy-900">
-              Verified Payment Required
-            </h1>
-            <p className="mt-2 text-sm leading-relaxed text-slate-600">{gateError}</p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Button type="button" onClick={() => navigate('/#services')}>
-                Explore Services
-              </Button>
-              {env.useMockApi && (
-                <>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => navigate('/chat?sessionId=onb-sess-5002')}
-                  >
-                    Demo: Resume In-Progress Intake
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => navigate('/chat?orderId=ord-5001')}
-                  >
-                    Demo: View Completed Session
-                  </Button>
-                </>
-              )}
-            </div>
-          </div>
-        </main>
-      </div>
+    const interval = window.setInterval(
+      checkSession,
+      5000
     );
-  }
 
-  const totalQuestions = questions.length;
-  const answeredCount = session.answers.length;
-  const isCompleted = session.status === 'completed';
+    return () => {
+
+      cancelled = true;
+
+      window.clearInterval(interval);
+
+    };
+
+  }, [guestToken, selectedMode, sessionStatus]);
+
+  // ==================== MANUAL SESSION REFRESH ====================
+
+  const refreshSession = async () => {
+
+    if (!guestToken) return;
+
+    try {
+
+      const result =
+        await guestOnboardingService.getSession(
+          guestToken
+        );
+
+      setSession(result);
+
+      setSessionError(null);
+
+    } catch (err) {
+
+      setSessionError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to refresh support status.'
+      );
+
+    }
+
+  };
+
+  // ==================== USER INTERFACE ====================
 
   return (
+
     <div className="flex min-h-screen flex-col bg-slate-50">
+
+      {/* HEADER */}
+
       <header className="border-b border-slate-200 bg-white">
+
         <div className="mx-auto flex h-16 max-w-container items-center justify-between px-4 sm:px-6 lg:px-8">
-          <Link to="/" aria-label="Lin and S Corporation Home">
+
+          <Link to="/">
             <BrandLogo compact />
           </Link>
 
-          <div className="flex items-center gap-3">
-            <Badge variant={isCompleted ? 'success' : 'blue'}>
-              {isCompleted
-                ? 'Onboarding Complete (5/5)'
-                : `Stage 1 • Question ${Math.min(answeredCount + 1, totalQuestions)} of ${totalQuestions}`}
-            </Badge>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setEscalationOpen(true)}
-            >
-              <Headphones className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Human Support</span>
-            </Button>
-          </div>
+          <span className="text-xs font-semibold uppercase tracking-wider text-corporate-blue">
+
+            Technical Support
+
+          </span>
+
         </div>
+
       </header>
 
+      {/* PROGRESS BAR */}
+
       <div className="border-b border-slate-200 bg-white">
-        <div className="mx-auto max-w-4xl px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            <div>
-              <span className="font-semibold text-navy-900">{session.serviceName}</span>
-              <span className="mx-2 text-slate-300">|</span>
-              <span>Client: {session.customerName}</span>
-              <span className="mx-2 text-slate-300">|</span>
-              <span className="font-mono">Session: {session.sessionId}</span>
-            </div>
-            <span className="font-semibold text-navy-900 tabular-nums">
-              {session.completionPercentage}% Complete
+
+        <div className="mx-auto max-w-4xl px-4 py-4">
+
+          <div className="flex items-center justify-between text-xs font-semibold text-navy-900">
+
+            <span>
+
+              {registration
+                ? 'Customer Registration Complete'
+                : `Question ${answers.length + 1} of 5`}
+
             </span>
+
+            <span>{progress}% Complete</span>
+
           </div>
+
           <div
-            className="mt-2 h-1.5 w-full overflow-hidden bg-slate-100"
+            className="mt-3 h-1.5 w-full bg-slate-100"
             role="progressbar"
-            aria-valuenow={session.completionPercentage}
+            aria-valuenow={progress}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-label="Onboarding question progress"
           >
+
             <div
               className="h-full bg-corporate-blue transition-all duration-300"
-              style={{ width: `${session.completionPercentage}%` }}
+              style={{ width: `${progress}%` }}
             />
+
           </div>
+
         </div>
+
       </div>
 
       <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-4 py-6 sm:px-6">
-        <div className="flex-1 space-y-5 overflow-y-auto pb-6">
-          {/* Personalized Welcome Bubble */}
-          <motion.div
-            initial={reducedMotion ? false : { opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex items-start gap-3"
-          >
+
+        <div className="flex-1 space-y-5 pb-6">
+
+          {/* WELCOME MESSAGE */}
+
+          <div className="flex items-start gap-3">
+
             <div className="flex h-9 w-9 shrink-0 items-center justify-center bg-navy-900 text-white">
-              <Bot className="h-4 w-4" aria-hidden="true" />
+
+              <Bot className="h-4 w-4" />
+
             </div>
+
             <div className="max-w-2xl border border-slate-200 bg-white p-4 shadow-subtle">
+
               <p className="text-xs font-semibold uppercase tracking-wider text-corporate-blue">
-                Lin &amp; S Onboarding Advisor
+
+                Lin &amp; S Technical Support
+
               </p>
-              <p className="mt-1.5 text-sm leading-relaxed text-slate-700">
-                Welcome, <strong>{session.customerName}</strong>. Your payment for{' '}
-                <strong>{session.serviceName}</strong> has been verified. Please complete our five
-                mandatory onboarding questions so our team can structure your engagement accurately.
+
+              <p className="mt-2 text-sm leading-relaxed text-slate-700">
+
+                Welcome to Lin &amp; S Corporation.
+
+                Please answer five mandatory questions so
+                our technical support team can assist you.
+
+                No upfront payment is required.
+
               </p>
+
             </div>
-          </motion.div>
 
-          {/* Previously Answered Q&A Bubbles */}
-          {session.answers.map((ans) => (
-            <React.Fragment key={ans.questionId}>
-              <motion.div
-                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex items-start gap-3"
-              >
+          </div>
+
+          {/* ANSWER HISTORY */}
+
+          {answers.map((answer, index) => (
+
+            <React.Fragment key={answer.field}>
+
+              <div className="flex items-start gap-3">
+
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center bg-navy-900 text-white">
-                  <Bot className="h-4 w-4" aria-hidden="true" />
-                </div>
-                <div className="max-w-2xl border border-slate-200 bg-white p-4 shadow-subtle">
-                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    Question {ans.questionOrder} of {totalQuestions}
-                  </p>
-                  <p className="mt-1 text-sm font-semibold text-navy-900">{ans.questionPrompt}</p>
-                </div>
-              </motion.div>
 
-              <motion.div
-                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                className="flex items-start justify-end gap-3"
-              >
-                <div className="max-w-xl bg-navy-900 p-4 text-sm text-white shadow-subtle">
-                  <p className="whitespace-pre-wrap leading-relaxed">{ans.answer}</p>
-                  <p className="mt-1.5 text-[10px] text-slate-300">
-                    Saved {formatDateTime(ans.answeredAt)}
+                  <Bot className="h-4 w-4" />
+
+                </div>
+
+                <div className="max-w-2xl border border-slate-200 bg-white p-4">
+
+                  <p className="text-xs text-slate-400">
+
+                    Question {index + 1} of 5
+
                   </p>
+
+                  <p className="mt-1 text-sm font-semibold text-navy-900">
+
+                    {answer.prompt}
+
+                  </p>
+
                 </div>
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-slate-300 bg-white text-navy-900">
-                  <User className="h-4 w-4" aria-hidden="true" />
+
+              </div>
+
+              <div className="flex items-start justify-end gap-3">
+
+                <div className="max-w-xl break-words bg-navy-900 p-4 text-sm text-white">
+
+                  <p className="whitespace-pre-wrap">
+
+                    {answer.answer}
+
+                  </p>
+
                 </div>
-              </motion.div>
+
+                <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-slate-300 bg-white">
+
+                  <User className="h-4 w-4" />
+
+                </div>
+
+              </div>
+
             </React.Fragment>
+
           ))}
 
-          {/* Active Stage 1 Question Bubble */}
-          {!isCompleted && currentQuestion && (
-            <motion.div
-              key={currentQuestion.id}
-              initial={reducedMotion ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="flex items-start gap-3"
-            >
+          {/* CURRENT QUESTION */}
+
+          {!registration && currentQuestion && (
+
+            <div className="flex items-start gap-3">
+
               <div className="flex h-9 w-9 shrink-0 items-center justify-center bg-navy-900 text-white">
-                <Bot className="h-4 w-4" aria-hidden="true" />
+
+                <Bot className="h-4 w-4" />
+
               </div>
-              <div className="max-w-2xl border-2 border-corporate-blue/40 bg-white p-4 shadow-card">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-corporate-blue">
-                  Question {currentQuestion.order} of {totalQuestions} (Mandatory)
+
+              <div className="max-w-2xl border-2 border-corporate-blue/40 bg-white p-4">
+
+                <p className="text-xs font-semibold uppercase tracking-wider text-corporate-blue">
+
+                  Question {answers.length + 1} of 5
+
                 </p>
-                <p className="mt-1 font-display text-base font-bold text-navy-900">
+
+                <p className="mt-2 font-display font-bold text-navy-900">
+
                   {currentQuestion.prompt}
+
                 </p>
-                <p className="mt-1 text-xs text-slate-500">{currentQuestion.helperText}</p>
-              </div>
-            </motion.div>
-          )}
 
-          {isTyping && (
-            <div className="flex items-center gap-3 text-xs text-slate-500" aria-live="polite">
-              <div className="flex h-9 w-9 items-center justify-center bg-navy-900 text-white">
-                <Bot className="h-4 w-4" aria-hidden="true" />
               </div>
-              <div className="border border-slate-200 bg-white px-4 py-2.5">
-                Recording your onboarding response...
-              </div>
+
             </div>
+
           )}
 
-          {failedAnswerPayload && (
+          {/* CUSTOMER REGISTRATION SUCCESS */}
+
+          {registration && (
+
+            <div className="border border-emerald-200 bg-emerald-50 p-5">
+
+              <div className="flex items-start gap-3">
+
+                <CheckCircle2 className="h-6 w-6 shrink-0 text-emerald-700" />
+
+                <div>
+
+                  <h2 className="font-display font-bold text-emerald-950">
+
+                    Registration Successful
+
+                  </h2>
+
+                  <p className="mt-2 text-sm text-emerald-900">
+
+                    Thank you, {registration.customerName}.
+
+                    Your information has been registered.
+
+                  </p>
+
+                  <div className="mt-4">
+
+                    <p className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+
+                      Your Customer Reference Number
+
+                    </p>
+
+                    <p className="mt-1 font-mono text-3xl font-bold tracking-widest text-navy-900">
+
+                      {registration.customerNumber}
+
+                    </p>
+
+                  </div>
+
+                </div>
+
+              </div>
+
+            </div>
+
+          )}
+
+          {/* SUPPORT MODE SELECTION */}
+
+          {registration && !selectedMode && (
+
+            <div className="space-y-4">
+
+              <h2 className="font-display text-xl font-bold text-navy-900">
+
+                Select Your Assistance Method
+
+              </h2>
+
+              {SUPPORT_MODES.map(mode => {
+
+                const Icon = mode.icon;
+
+                return (
+
+                  <button
+
+                    key={mode.value}
+
+                    type="button"
+
+                    disabled={selectingMode}
+
+                    onClick={() =>
+                      handleSelectMode(mode.value)
+                    }
+
+                    className="flex w-full items-center gap-4 border border-slate-200 bg-white p-5 text-left transition hover:border-corporate-blue disabled:opacity-50"
+
+                  >
+
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center bg-navy-900 text-white">
+
+                      <Icon className="h-5 w-5" />
+
+                    </div>
+
+                    <div>
+
+                      <p className="font-bold text-navy-900">
+
+                        {mode.title}
+
+                      </p>
+
+                      <p className="mt-1 text-sm text-slate-600">
+
+                        {mode.description}
+
+                      </p>
+
+                    </div>
+
+                  </button>
+
+                );
+
+              })}
+
+              {selectingMode && (
+
+                <p className="text-sm text-slate-500">
+
+                  Submitting your support request...
+
+                </p>
+
+              )}
+
+            </div>
+
+          )}
+
+          {/* WAITING FOR EMPLOYEE */}
+
+          {selectedMode &&
+            (!session || session.status === 'PENDING') && (
+
+            <div className="border border-blue-200 bg-blue-50 p-6 text-center">
+
+              <Clock className="mx-auto mb-3 h-8 w-8 text-corporate-blue" />
+
+              <h2 className="font-display text-lg font-bold text-navy-900">
+
+                Waiting for a Support Employee
+
+              </h2>
+
+              <p className="mt-2 text-sm text-slate-600">
+
+                Your request has been added to the support queue.
+
+                We are waiting for an employee to accept it.
+
+              </p>
+
+              <p className="mt-3 text-xs text-slate-500">
+
+                Assistance mode: {selectedMode.replaceAll('_', ' ')}
+
+              </p>
+
+            </div>
+
+          )}
+
+          {/* EMPLOYEE CONNECTED */}
+
+          {session?.status === 'ACTIVE' && (
+
+            <div className="border border-emerald-200 bg-emerald-50 p-6">
+
+              <div className="flex items-center gap-3">
+
+                <Headphones className="h-7 w-7 text-emerald-700" />
+
+                <div>
+
+                  <h2 className="font-display text-lg font-bold text-emerald-950">
+
+                    Support Employee Assigned
+
+                  </h2>
+
+                  <p className="mt-1 text-sm text-emerald-900">
+
+                    {session.agent?.name ?? 'A technical support employee'}
+
+                    {' '}has accepted your request.
+
+                  </p>
+
+                </div>
+
+              </div>
+
+              {registration && selectedMode && (
+
+  <div className="mt-5">
+
+    <LiveSupportPanel
+
+      sessionId={registration.sessionId}
+
+      guestToken={registration.guestToken}
+
+      agentName={
+        session.agent?.name ?? 'Technical Support'
+      }
+
+      mode={selectedMode}
+
+    />
+
+  </div>
+
+)}
+
+            </div>
+
+          )}
+
+          {/* CLOSED SESSION */}
+
+          {session?.status === 'CLOSED' && (
+
+            <div className="border border-slate-200 bg-white p-6">
+
+              <h2 className="font-bold text-navy-900">
+
+                Support Session Completed
+
+              </h2>
+
+              <p className="mt-2 text-sm text-slate-600">
+
+                Thank you for choosing Lin &amp; S Corporation.
+
+              </p>
+
+            </div>
+
+          )}
+
+          {/* ERRORS */}
+
+          {error && (
+
             <div
               role="alert"
-              className="flex items-center justify-between gap-3 border border-red-200 bg-red-50 p-3.5 text-xs text-red-900"
+              className="flex items-center gap-3 border border-red-200 bg-red-50 p-4 text-sm text-red-700"
             >
-              <span className="flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Could not persist your answer due to a network or server error.
-              </span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() =>
-                  submitQuestionAnswer(failedAnswerPayload.questionId, failedAnswerPayload.answer)
-                }
-              >
-                <RefreshCw className="h-3.5 w-3.5" />
-                Retry
-              </Button>
+
+              <AlertCircle className="h-5 w-5 shrink-0" />
+
+              {error}
+
             </div>
+
           )}
 
-          {/* Stage 1 Completion Confirmation + Stage 2 AI Interface */}
-          {isCompleted && (
-            <div className="space-y-5 pt-2">
-              <div className="border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950">
-                <div className="flex items-start gap-3">
-                  <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
-                  <div>
-                    <p className="font-display font-bold">
-                      Stage 1 Complete: Five-Question Intake Recorded
-                    </p>
-                    <p className="mt-1 text-xs leading-relaxed text-emerald-900">
-                      Your onboarding dossier is saved. Our delivery team can now review your
-                      responses via the Lin and S Corporation CRM.
-                    </p>
-                  </div>
-                </div>
-              </div>
+          {sessionError && (
 
-              {!env.enableAiChat ? (
-                <div className="border border-slate-200 bg-white p-6 text-center space-y-3">
-                  <p className="font-display text-base font-bold text-navy-900">
-                    AI Assistant Pending Corporate Approval
-                  </p>
-                  <p className="mx-auto max-w-lg text-xs leading-relaxed text-slate-600">
-                    Optional AI conversation assistance is currently disabled pending company
-                    approval. Use the Human Support button to communicate directly with your
-                    assigned advisor.
-                  </p>
-                  <Button type="button" onClick={() => setEscalationOpen(true)}>
-                    <Headphones className="h-4 w-4" />
-                    Request Human Support
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  <div className="flex items-start gap-2.5 border border-blue-200 bg-blue-50/70 px-4 py-3 text-xs text-navy-900">
-                    <Info className="mt-0.5 h-4 w-4 shrink-0 text-corporate-blue" aria-hidden="true" />
-                    <span>
-                      {env.useMockApi
-                        ? 'Stage 2 Demonstration AI Interface (Mock Mode): Production AI responses are consumed exclusively from Lin and S Corporation backend APIs.'
-                        : 'Connected to Lin and S Corporation Backend AI Service.'}
-                    </span>
-                  </div>
+            <div
+              role="alert"
+              className="border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+            >
 
-                  {aiMessages.length === 0 && (
-                    <div className="border border-slate-200 bg-white p-4">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                        Suggested Follow-Up Questions
-                      </p>
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {AI_SUGGESTED_FOLLOWUPS.map((q) => (
-                          <button
-                            key={q}
-                            type="button"
-                            onClick={() => handleSendAiPrompt(q)}
-                            className="rounded-sm border border-slate-200 bg-slate-50 px-3 py-1.5 text-left text-xs font-medium text-navy-900 hover:border-navy-900 hover:bg-white"
-                          >
-                            {q}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
+              <p>{sessionError}</p>
 
-                  {aiMessages.map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={cn(
-                        'flex items-start gap-3',
-                        msg.role === 'user' && 'justify-end'
-                      )}
-                    >
-                      {msg.role !== 'user' && (
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center bg-navy-900 text-white">
-                          <Bot className="h-4 w-4" aria-hidden="true" />
-                        </div>
-                      )}
+              <button
+                type="button"
+                onClick={refreshSession}
+                className="mt-3 font-semibold underline"
+              >
 
-                      <div
-                        className={cn(
-                          'max-w-2xl p-4 shadow-subtle',
-                          msg.role === 'user'
-                            ? 'bg-navy-900 text-white text-sm'
-                            : msg.role === 'system'
-                              ? 'border border-amber-200 bg-amber-50 text-xs text-amber-950'
-                              : 'border border-slate-200 bg-white'
-                        )}
-                      >
-                        {msg.role === 'assistant' ? (
-                          <ChatMarkdown content={msg.content} />
-                        ) : (
-                          <p className="whitespace-pre-wrap leading-relaxed">{msg.content}</p>
-                        )}
+                Refresh Support Status
 
-                        <div className="mt-2 flex items-center justify-between gap-4 text-[10px] opacity-75">
-                          <span>{formatDateTime(msg.timestamp)}</span>
-                          {msg.role === 'assistant' && (
-                            <button
-                              type="button"
-                              onClick={() => handleCopyMessage(msg.id, msg.content)}
-                              className="inline-flex items-center gap-1 font-medium text-slate-600 hover:text-navy-900"
-                              aria-label="Copy assistant response"
-                            >
-                              {copiedId === msg.id ? (
-                                <>
-                                  <Check className="h-3 w-3 text-emerald-700" />
-                                  Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="h-3 w-3" />
-                                  Copy
-                                </>
-                              )}
-                            </button>
-                          )}
-                        </div>
-                      </div>
+              </button>
 
-                      {msg.role === 'user' && (
-                        <div className="flex h-9 w-9 shrink-0 items-center justify-center border border-slate-300 bg-white text-navy-900">
-                          <User className="h-4 w-4" aria-hidden="true" />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-
-                  {isStreaming && (
-                    <div className="flex items-start gap-3" aria-live="polite">
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center bg-navy-900 text-white">
-                        <Bot className="h-4 w-4" aria-hidden="true" />
-                      </div>
-                      <div className="max-w-2xl border border-slate-200 bg-white p-4 shadow-subtle">
-                        {streamingDraft ? (
-                          <ChatMarkdown content={streamingDraft} />
-                        ) : (
-                          <span className="text-xs text-slate-500">Generating corporate response...</span>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {lastFailedAiPrompt && (
-                    <div className="flex items-center justify-between border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-900">
-                      <span>Assistant response failed to complete.</span>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        onClick={() => handleSendAiPrompt(lastFailedAiPrompt)}
-                      >
-                        <RefreshCw className="h-3.5 w-3.5" />
-                        Retry Message
-                      </Button>
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
+
           )}
 
           <div ref={messagesEndRef} />
+
         </div>
 
-        {/* Sticky Bottom Input Area */}
-        <div className="sticky bottom-0 border border-slate-200 bg-white p-4 shadow-card">
-          {!isCompleted && currentQuestion ? (
-            <form onSubmit={handleStage1FormSubmit} className="space-y-3">
-              {currentQuestion.inputType === 'select' && currentQuestion.options ? (
-                <select
-                  aria-label={currentQuestion.prompt}
-                  value={answerInput}
-                  onChange={(e) => {
-                    setAnswerInput(e.target.value);
-                    setInputValidationError(null);
-                  }}
-                  className="block w-full rounded-sm border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-navy-900 focus:border-corporate-blue focus:outline-none"
-                >
-                  <option value="">{currentQuestion.placeholder}</option>
-                  {currentQuestion.options.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
-                </select>
-              ) : currentQuestion.inputType === 'textarea' ? (
-                <textarea
-                  rows={3}
-                  aria-label={currentQuestion.prompt}
-                  placeholder={currentQuestion.placeholder}
-                  value={answerInput}
-                  onChange={(e) => {
-                    setAnswerInput(e.target.value);
-                    setInputValidationError(null);
-                  }}
-                  className="block w-full rounded-sm border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-navy-900 focus:border-corporate-blue focus:outline-none"
-                />
-              ) : (
-                <input
-                  type="text"
-                  aria-label={currentQuestion.prompt}
-                  placeholder={currentQuestion.placeholder}
-                  value={answerInput}
-                  onChange={(e) => {
-                    setAnswerInput(e.target.value);
-                    setInputValidationError(null);
-                  }}
-                  className="block w-full rounded-sm border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-navy-900 focus:border-corporate-blue focus:outline-none"
-                />
-              )}
+        {/* ANSWER INPUT */}
 
-              {inputValidationError && (
-                <p role="alert" className="text-xs font-medium text-red-600">
-                  {inputValidationError}
-                </p>
+        {!registration && currentQuestion && (
+
+          <div className="sticky bottom-0 border border-slate-200 bg-white p-4 shadow-card">
+
+            <form
+              onSubmit={handleSubmitAnswer}
+              className="space-y-3"
+            >
+
+              {currentQuestion.inputType === 'select' ? (
+
+                <select
+
+                  value={answerInput}
+
+                  disabled={submitting}
+
+                  aria-label={currentQuestion.prompt}
+
+                  onChange={event => {
+
+                    setAnswerInput(event.target.value);
+
+                    setError(null);
+
+                  }}
+
+                  className="w-full border border-slate-300 bg-white px-4 py-3 text-sm"
+
+                >
+
+                  <option value="">
+                    Select a service
+                  </option>
+
+                  <option value="PRINTER">
+                    Printer Support
+                  </option>
+
+                  <option value="SERVER">
+                    Server Support
+                  </option>
+
+                  <option value="WIFI">
+                    Wi-Fi Support
+                  </option>
+
+                </select>
+
+              ) : currentQuestion.inputType === 'textarea' ? (
+
+                <textarea
+
+                  rows={4}
+
+                  value={answerInput}
+
+                  disabled={submitting}
+
+                  aria-label={currentQuestion.prompt}
+
+                  placeholder={currentQuestion.placeholder}
+
+                  onChange={event => {
+
+                    setAnswerInput(event.target.value);
+
+                    setError(null);
+
+                  }}
+
+                  className="w-full border border-slate-300 px-4 py-3 text-sm"
+
+                />
+
+              ) : (
+
+                <input
+
+                  type={currentQuestion.inputType}
+
+                  value={answerInput}
+
+                  disabled={submitting}
+
+                  aria-label={currentQuestion.prompt}
+
+                  placeholder={currentQuestion.placeholder}
+
+                  onChange={event => {
+
+                    setAnswerInput(event.target.value);
+
+                    setError(null);
+
+                  }}
+
+                  className="w-full border border-slate-300 px-4 py-3 text-sm"
+
+                />
+
               )}
 
               <div className="flex items-center justify-between gap-3">
+
                 <span className="text-xs text-slate-500">
-                  All 5 questions are required before entering post-onboarding assistance.
+
+                  All five questions are mandatory.
+
                 </span>
-                <Button type="submit" isLoading={submittingAnswer}>
-                  Submit Answer
-                  <Send className="h-4 w-4" aria-hidden="true" />
-                </Button>
-              </div>
-            </form>
-          ) : isCompleted && env.enableAiChat ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                handleSendAiPrompt(aiPrompt);
-              }}
-              className="flex flex-col gap-2 sm:flex-row"
-            >
-              <input
-                type="text"
-                aria-label="Ask the corporate assistant a follow-up question"
-                placeholder="Ask about your onboarding deliverables, documents, or timeline..."
-                value={aiPrompt}
-                disabled={isStreaming}
-                onChange={(e) => setAiPrompt(e.target.value)}
-                className="flex-1 rounded-sm border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-navy-900 focus:border-corporate-blue focus:outline-none disabled:bg-slate-50"
-              />
-              {isStreaming ? (
-                <Button type="button" variant="danger" onClick={handleStopGeneration}>
-                  <Square className="h-3.5 w-3.5 fill-current" />
-                  Stop
-                </Button>
-              ) : (
-                <Button type="submit" disabled={!aiPrompt.trim()}>
+
+                <Button
+
+                  type="submit"
+
+                  isLoading={submitting}
+
+                  disabled={
+                    submitting || !answerInput.trim()
+                  }
+
+                >
+
+                  {answers.length === 4
+                    ? 'Complete Registration'
+                    : 'Submit Answer'}
+
                   <Send className="h-4 w-4" />
-                  Send
+
                 </Button>
-              )}
+
+              </div>
+
             </form>
-          ) : null}
-        </div>
+
+          </div>
+
+        )}
+
       </main>
 
-      <HumanEscalationModal
-        open={escalationOpen}
-        onClose={() => setEscalationOpen(false)}
-        onSubmit={handleEscalate}
-        isSubmitting={escalating}
-      />
     </div>
+
   );
+
 };

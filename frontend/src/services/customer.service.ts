@@ -10,31 +10,125 @@ import type {
 } from '@/types/domain.types';
 import { apiClient, ApiClientError, mockDelay } from './api';
 
+interface BackendService {
+  id: string;
+  slug: string;
+  name: string;
+  description: string;
+  category?: string;
+  price: string | number | null;
+  currency: string;
+  active: boolean;
+  specifications?: {
+    keyFeatures?: string[];
+    inclusions?: string[];
+  } | null;
+}
+
+const mapBackendService = (
+  service: BackendService
+): CorporateService => {
+
+  const category = service.category ?? 'Technical Support';
+
+  const icons: Record<string, CorporateService['iconName']> = {
+    PRINTER: 'briefcase',
+    SERVER: 'layers',
+    WIFI: 'workflow',
+  };
+
+  return {
+    id: service.id,
+
+    slug: service.slug,
+
+    name: service.name,
+
+    category,
+
+    iconName: icons[category] ?? 'briefcase',
+
+    shortDescription: service.description ?? '',
+
+    detailedDescription: service.description ?? '',
+
+    keyFeatures: Array.isArray(
+      service.specifications?.keyFeatures
+    )
+      ? service.specifications.keyFeatures
+      : [],
+
+    inclusions: Array.isArray(
+      service.specifications?.inclusions
+    )
+      ? service.specifications.inclusions
+      : [],
+
+    pricing: {
+      amount: null,
+      currency: service.currency ?? 'USD',
+      billingLabel: 'Based on technical diagnosis',
+      isPlaceholder: false,
+    },
+
+    estimatedTimeline: 'Based on service requirements',
+
+    isPlaceholder: false,
+
+    isActive: service.active,
+  };
+};
+
 export const customerService = {
   async getServices(): Promise<CorporateService[]> {
-    if (env.useMockApi) {
-      await mockDelay(250);
-      return readMockDb().services.filter((svc) => svc.isActive);
-    }
-    const { data } = await apiClient.get<ApiResponse<CorporateService[]>>('/services');
-    return data.data;
+
+  if (env.useMockApi) {
+    await mockDelay(250);
+
+    return readMockDb().services.filter(
+      (svc) => svc.isActive
+    );
+  }
+
+  const { data } = await apiClient.get<
+    ApiResponse<BackendService[]>
+  >('/services');
+
+  return data.data
+    .map(mapBackendService)
+    .filter(service => service.isActive);
+
   },
 
-  async getServiceById(serviceId: string): Promise<CorporateService> {
-    if (env.useMockApi) {
-      await mockDelay(180);
-      const found = readMockDb().services.find((s) => s.id === serviceId);
-      if (!found) {
-        throw new ApiClientError({
-          message: 'Requested corporate service could not be located.',
-          code: 'SERVICE_NOT_FOUND',
-          statusCode: 404,
-        });
-      }
-      return found;
+  async getServiceById(
+    serviceId: string
+  ): Promise<CorporateService> {
+
+  if (env.useMockApi) {
+
+    await mockDelay(180);
+
+    const found = readMockDb().services.find(
+      (s) => s.id === serviceId
+    );
+
+    if (!found) {
+      throw new ApiClientError({
+        message: 'Service not found.',
+        code: 'SERVICE_NOT_FOUND',
+        statusCode: 404,
+      });
     }
-    const { data } = await apiClient.get<ApiResponse<CorporateService>>(`/services/${serviceId}`);
-    return data.data;
+
+    return found;
+  }
+
+  const { data } = await apiClient.get<
+    ApiResponse<BackendService>
+  >(`/services/${serviceId}`);
+
+  return mapBackendService(data.data);
+
   },
 
   async createCustomer(payload: CheckoutCustomerPayload): Promise<CustomerRecord> {

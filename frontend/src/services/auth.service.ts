@@ -1,78 +1,159 @@
-import { env } from '@/config/env';
-import { MOCK_ADMIN_USER } from '@/mocks/crm.mock';
+
 import type { ApiResponse } from '@/types/api.types';
-import type { AdminAuthResponse, AdminUser } from '@/types/domain.types';
+
+import type {
+  AdminAuthResponse,
+  AdminUser,
+} from '@/types/domain.types';
+
 import {
   apiClient,
   ApiClientError,
   clearStoredAdminToken,
   getStoredAdminToken,
-  mockDelay,
   setStoredAdminToken,
 } from './api';
 
+interface BackendUser {
+  id: string;
+  name: string;
+  email: string;
+  role: 'ADMIN' | 'AGENT' | 'CUSTOMER';
+}
+
+interface BackendAuthResponse {
+  token: string;
+  user: BackendUser;
+}
+
+// ==================== USER MAPPING ====================
+
+function mapUser(user: BackendUser): AdminUser {
+
+  if (user.role !== 'AGENT') {
+    throw new ApiClientError({
+      message: 'Employee access required.',
+      code: 'ACCESS_DENIED',
+      statusCode: 403,
+    });
+  }
+
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+
+    role: 'support_analyst',
+
+    permissions: {
+      manageServices: false,
+      issueRefunds: false,
+      viewConversations: true,
+    },
+  };
+
+}
+
+// ==================== TOKEN EXPIRY ====================
+
+function getTokenExpiry(token: string): string {
+
+  const payload = token.split('.')[1];
+
+  const decoded = JSON.parse(
+    atob(
+      payload
+        .replace(/-/g, '+')
+        .replace(/_/g, '/')
+    )
+  );
+
+  if (!Number.isFinite(decoded.exp)) {
+    throw new Error('Invalid token expiry');
+  }
+
+  return new Date(decoded.exp * 1000).toISOString();
+
+}
+
+// ==================== AUTH SERVICE ====================
+
 export const authService = {
+
   async login(payload: {
     email: string;
     password: string;
     rememberSession: boolean;
   }): Promise<AdminAuthResponse> {
-    if (env.useMockApi) {
-      await mockDelay(450);
-      if (
-        payload.email.toLowerCase() !== MOCK_ADMIN_USER.email.toLowerCase() ||
-        payload.password !== 'AdminDemo@2026'
-      ) {
-        throw new ApiClientError({
-          message: 'Invalid corporate administrator credentials.',
-          code: 'AUTH_INVALID_CREDENTIALS',
-          statusCode: 401,
-        });
-      }
-      const expiresAt = new Date(Date.now() + 8 * 60 * 60 * 1000).toISOString();
-      const token = `mock-jwt-lin-s-${Date.now()}`;
-      setStoredAdminToken(token, payload.rememberSession);
-      return {
-        token,
-        expiresAt,
-        user: MOCK_ADMIN_USER,
-      };
-    }
 
-    const { data } = await apiClient.post<ApiResponse<AdminAuthResponse>>('/admin/auth/login', payload);
-    setStoredAdminToken(data.data.token, payload.rememberSession);
-    return data.data;
+    clearStoredAdminToken();
+
+    const { data } = await apiClient.post<
+      ApiResponse<BackendAuthResponse>
+    >('/auth/login', {
+
+      email: payload.email.trim().toLowerCase(),
+
+      password: payload.password,
+
+    });
+
+    const user = mapUser(data.data.user);
+
+    const token = data.data.token;
+
+    const expiresAt = getTokenExpiry(token);
+
+    // Keep employee tokens within this browser session.
+
+    setStoredAdminToken(token, false);
+
+    return {
+      token,
+      expiresAt,
+      user,
+    };
+
   },
+
+  // ==================== VERIFY SESSION ====================
 
   async verifySession(): Promise<AdminUser | null> {
+
     const token = getStoredAdminToken();
+
     if (!token) return null;
 
-    if (env.useMockApi) {
-      await mockDelay(150);
-      if (token.startsWith('mock-jwt-lin-s-')) {
-        return MOCK_ADMIN_USER;
-      }
+    try {
+
+      const { data } = await apiClient.get<
+        ApiResponse<BackendUser>
+      >('/auth/me', {
+
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+
+      });
+
+      return mapUser(data.data);
+
+    } catch {
+
       clearStoredAdminToken();
+
       return null;
+
     }
 
-    try {
-      const { data } = await apiClient.get<ApiResponse<AdminUser>>('/admin/auth/me');
-      return data.data;
-    } catch {
-      clearStoredAdminToken();
-      return null;
-    }
   },
+
+  // ==================== LOGOUT ====================
 
   async logout(): Promise<void> {
-    try {
-      if (!env.useMockApi) {
-        await apiClient.post('/admin/auth/logout');
-      }
-    } finally {
-      clearStoredAdminToken();
-    }
+
+    clearStoredAdminToken();
+
   },
+
 };

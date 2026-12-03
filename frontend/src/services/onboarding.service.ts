@@ -169,3 +169,130 @@ export const onboardingService = {
     return data.data;
   },
 };
+
+
+export type SupportCategory =
+  | 'PRINTER'
+  | 'SERVER'
+  | 'WIFI';
+
+export type SupportMode =
+  | 'VOICE'
+  | 'SCREEN_SHARE'
+  | 'REMOTE_ACCESS';
+
+export interface GuestIntake {
+  name: string;
+  email: string;
+  phone: string;
+  category: SupportCategory;
+  issue: string;
+}
+
+export interface GuestRegistration {
+  customerNumber: number;
+  customerName: string;
+  sessionId: string;
+  category: SupportCategory;
+  status: string;
+  guestToken: string;
+  guestTokenExpiresAt: string;
+}
+
+export interface GuestSupportSession {
+  id: string;
+  category: SupportCategory;
+  issue: string;
+  mode: SupportMode | null;
+  status: string;
+  assignedAt: string | null;
+  closedAt: string | null;
+
+  customer: {
+    customerNumber: number;
+    name: string;
+  };
+
+  agent: {
+    id: string;
+    name: string;
+  } | null;
+}
+
+export const guestOnboardingService = {
+
+  // ==================== GET QUESTIONS ====================
+
+  async getQuestions(): Promise<unknown> {
+
+    const { data } = await apiClient.get<
+      ApiResponse<unknown>
+    >('/onboarding/questions');
+
+    return data.data;
+
+  },
+
+  // ==================== CREATE CUSTOMER ====================
+
+  async submit(
+    payload: GuestIntake
+  ): Promise<GuestRegistration> {
+
+    const { data } = await apiClient.post<
+      ApiResponse<GuestRegistration>
+    >('/onboarding/submit', payload);
+
+    return data.data;
+
+  },
+
+  // ==================== SELECT MODE ====================
+
+  async selectMode(
+    guestToken: string,
+    mode: SupportMode
+  ) {
+
+    const { data } = await apiClient.post<
+      ApiResponse<{
+        sessionId: string;
+        mode: SupportMode;
+        status: string;
+      }>
+    >(
+      '/onboarding/mode',
+      { mode },
+      {
+        headers: {
+          Authorization: `Bearer ${guestToken}`,
+        },
+      }
+    );
+
+    return data.data;
+
+  },
+
+  // ==================== CHECK SESSION ====================
+
+  async getSession(
+    guestToken: string
+  ): Promise<GuestSupportSession> {
+
+    const { data } = await apiClient.get<
+      ApiResponse<GuestSupportSession>
+    >('/onboarding/session', {
+
+      headers: {
+        Authorization: `Bearer ${guestToken}`,
+      },
+
+    });
+
+    return data.data;
+
+  },
+
+};
+

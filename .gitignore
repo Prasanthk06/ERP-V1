@@ -24,3 +24,21 @@ test-results/
 Thumbs.db
 .vscode/*
 !.vscode/extensions.json
+
+# Backend logs
+logs/
+*.log
+
+# Temporary testing application
+test-frontend/
+
+# Database backups
+*.dump
+*.backup
+
+# Private keys
+*.pem
+*.key
+
+# Additional build outputs
+build/

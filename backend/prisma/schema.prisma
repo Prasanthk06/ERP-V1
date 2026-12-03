@@ -1,0 +1,343 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ==================== ENUMS ====================
+
+enum Role {
+  ADMIN
+  AGENT
+  CUSTOMER
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  FAILED
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  CREATED
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum OnboardingStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum SupportStatus {
+  PENDING
+  ACTIVE
+  CLOSED
+}
+
+enum DeliveryStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum ServiceCategory {
+  PRINTER
+  SERVER
+  WIFI
+}
+
+enum SupportMode {
+  VOICE
+  SCREEN_SHARE
+  REMOTE_ACCESS
+}
+
+enum InvoiceStatus {
+  DRAFT
+  SENT
+  PROCESSING
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+// ==================== USERS ====================
+
+model User {
+  id           String  @id @default(uuid())
+  name         String
+  email        String  @unique
+  passwordHash String
+  role         Role    @default(CUSTOMER)
+  active       Boolean @default(true)
+
+  customer        Customer?
+  assignedSupport SupportSession[] @relation("AssignedAgent")
+  messages        Message[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// ==================== CUSTOMERS ====================
+
+model Customer {
+  id             String  @id @default(uuid())
+  customerNumber Int?    @unique
+  userId         String? @unique
+
+  name    String?
+  email   String?
+  phone   String?
+  company String?
+
+  user User? @relation(fields: [userId], references: [id])
+
+  orders          Order[]
+  supportSessions SupportSession[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([email])
+  @@index([phone])
+}
+
+// ==================== SERVICES ====================
+
+model Service {
+  id          String  @id @default(uuid())
+  name        String
+  slug        String  @unique
+  description String
+  price       Decimal @db.Decimal(12, 2)
+  currency    String  @default("USD")
+  active      Boolean @default(true)
+
+  orders Order[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  category       ServiceCategory?
+  specifications Json?
+}
+
+// ==================== ORDERS ====================
+
+model Order {
+  id         String      @id @default(uuid())
+  customerId String
+  serviceId  String
+  amount     Decimal     @db.Decimal(12, 2)
+  currency   String
+  status     OrderStatus @default(PENDING)
+
+  customer Customer @relation(fields: [customerId], references: [id])
+  service  Service  @relation(fields: [serviceId], references: [id])
+
+  payments        Payment[]
+  onboarding      Onboarding?
+  supportSessions SupportSession[]
+
+  paidAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  @@index([customerId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+// ==================== PAYMENTS ====================
+
+model Payment {
+  id            String        @id @default(uuid())
+  orderId       String
+  provider      String        @default("PAYPAL")
+  paypalOrderId String?       @unique
+  captureId     String?       @unique
+  amount        Decimal       @db.Decimal(12, 2)
+  currency      String
+  status        PaymentStatus @default(CREATED)
+
+  order Order @relation(fields: [orderId], references: [id])
+
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([orderId])
+  @@index([status])
+}
+
+// ==================== ONBOARDING ====================
+
+model Onboarding {
+  id      String           @id @default(uuid())
+  orderId String           @unique
+  status  OnboardingStatus @default(NOT_STARTED)
+
+  order   Order    @relation(fields: [orderId], references: [id])
+  answers Answer[]
+
+  completedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+// ==================== ANSWERS ====================
+
+model Answer {
+  id           String @id @default(uuid())
+  onboardingId String
+  questionId   Int
+  question     String
+  response     String
+
+  onboarding Onboarding @relation(fields: [onboardingId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([onboardingId, questionId])
+}
+
+// ==================== SUPPORT ====================
+
+model SupportSession {
+  id         String        @id @default(uuid())
+  orderId    String?
+  customerId String
+  agentId    String?
+  status     SupportStatus @default(PENDING)
+
+  category            ServiceCategory?
+  issue               String?
+  diagnosis           String?
+  mode                SupportMode?
+  guestTokenHash      String?          @unique
+  guestTokenExpiresAt DateTime?
+
+  order    Order?   @relation(fields: [orderId], references: [id])
+  customer Customer @relation(fields: [customerId], references: [id])
+  agent    User?    @relation("AssignedAgent", fields: [agentId], references: [id])
+
+  messages Message[]
+  invoices Invoice[]
+
+  assignedAt DateTime?
+  closedAt   DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([status])
+  @@index([agentId])
+  @@index([customerId])
+  @@index([orderId])
+}
+
+// ==================== MESSAGES ====================
+
+model Message {
+  id        String @id @default(uuid())
+  sessionId String
+  senderId  String
+  content   String
+
+  session SupportSession @relation(fields: [sessionId], references: [id])
+  sender  User           @relation(fields: [senderId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+// ==================== WEBHOOK EVENTS ====================
+
+model WebhookEvent {
+  id        String  @id @default(uuid())
+  eventId   String  @unique
+  eventType String
+  processed Boolean @default(false)
+  error     String?
+
+  processedAt DateTime?
+  createdAt   DateTime  @default(now())
+}
+
+// ==================== SLACK LOGS ====================
+
+model NotificationLog {
+  id        String         @id @default(uuid())
+  eventType String
+  reference String?
+  status    DeliveryStatus @default(PENDING)
+  attempts  Int            @default(0)
+  error     String?
+
+  sentAt    DateTime?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+}
+
+// ==================== Invoice ====================
+model Invoice {
+  id               String        @id @default(uuid())
+  invoiceNumber    String        @unique
+  supportSessionId String
+  status           InvoiceStatus @default(DRAFT)
+
+  currency String @default("USD")
+
+  subtotal    Decimal @db.Decimal(12, 2)
+  taxAmount   Decimal @default(0) @db.Decimal(12, 2)
+  discount    Decimal @default(0) @db.Decimal(12, 2)
+  totalAmount Decimal @db.Decimal(12, 2)
+
+  paypalInvoiceId String? @unique
+  paymentUrl      String?
+  publicTokenHash String? @unique
+
+  notes   String?
+  dueDate DateTime?
+  sentAt  DateTime?
+  paidAt  DateTime?
+
+  supportSession SupportSession @relation(fields: [supportSessionId], references: [id])
+
+  items InvoiceItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([supportSessionId])
+}
+
+// ==================== INVOICE ITEM ====================
+
+model InvoiceItem {
+  id        String @id @default(uuid())
+  invoiceId String
+
+  description String
+  quantity    Int     @default(1)
+  unitPrice   Decimal @db.Decimal(12, 2)
+  amount      Decimal @db.Decimal(12, 2)
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([invoiceId])
+}

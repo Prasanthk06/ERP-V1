@@ -58,7 +58,7 @@ export const AdminLoginPage: React.FC = () => {
             <BrandLogo />
           </Link>
           <h1 className="mt-6 font-display text-2xl font-bold text-navy-900">
-            Corporate CRM Administration
+            	Employee Support Portal
           </h1>
           <p className="mt-1 text-xs text-slate-600">
             Authorized personnel only. Session validation enforced by backend services.
@@ -158,7 +158,7 @@ export const AdminLoginPage: React.FC = () => {
 
             <Button type="submit" className="w-full" size="lg" isLoading={isSubmitting}>
               <Lock className="h-4 w-4" aria-hidden="true" />
-              Sign In to CRM
+              Employee Sign In
             </Button>
           </form>
         </div>

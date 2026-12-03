@@ -1,0 +1,1140 @@
+
+import React, {
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
+
+import {
+  Plus,
+  Trash2,
+  Receipt,
+  Copy,
+  ExternalLink,
+  CheckCircle2,
+  Save,
+} from 'lucide-react';
+
+import { toast } from 'sonner';
+
+import { Button } from '@/components/ui/Button';
+
+import {
+  invoiceService,
+} from '@/services/invoice.service';
+
+import type {
+  Invoice,
+  InvoiceItemInput,
+  CreateInvoiceInput,
+  PublishedInvoice,
+} from '@/services/invoice.service';
+
+// ==================== PROPS ====================
+
+interface InvoiceBuilderProps {
+  sessionId: string;
+  customerNumber: number;
+  customerName: string;
+  existingDiagnosis?: string | null;
+}
+
+const inputClass =
+  'w-full border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-corporate-blue disabled:bg-slate-100';
+
+function errorMessage(error: unknown) {
+  return error instanceof Error
+    ? error.message
+    : 'Something went wrong. Please retry.';
+}
+
+function isMoney(value: string) {
+  return /^\d{1,10}(\.\d{1,2})?$/.test(value);
+}
+
+// ==================== COMPONENT ====================
+
+export const InvoiceBuilder: React.FC<
+  InvoiceBuilderProps
+> = ({
+  sessionId,
+  customerNumber,
+  customerName,
+  existingDiagnosis,
+}) => {
+
+  const [diagnosis, setDiagnosis] = useState(
+    existingDiagnosis ?? ''
+  );
+
+  const [diagnosisSaved, setDiagnosisSaved] =
+    useState(false);
+
+  const [currency, setCurrency] =
+    useState<CreateInvoiceInput['currency']>('USD');
+
+  const [items, setItems] =
+    useState<InvoiceItemInput[]>([
+      {
+        description: '',
+        quantity: 1,
+        unitPrice: '',
+      },
+    ]);
+
+  const [taxAmount, setTaxAmount] = useState('0');
+
+  const [discount, setDiscount] = useState('0');
+
+  const [notes, setNotes] = useState('');
+
+  const [invoice, setInvoice] =
+    useState<Invoice | null>(null);
+
+  const [published, setPublished] =
+    useState<PublishedInvoice | null>(null);
+
+  const [busy, setBusy] = useState(false);
+
+  const busyRef = useRef(false);
+
+  const [loading, setLoading] = useState(true);
+
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  const [error, setError] = useState<string | null>(null);
+
+  // ==================== LOAD EXISTING DATA ====================
+
+  useEffect(() => {
+
+    let cancelled = false;
+
+    async function load() {
+
+      try {
+
+        const session =
+          await invoiceService.getSessionDetails(
+            sessionId
+          );
+
+        const existing = session.invoices?.find(
+          item => item.status !== 'CANCELLED'
+        );
+
+        const savedInvoice = existing
+          ? await invoiceService.getById(existing.id)
+          : null;
+
+        if (cancelled) return;
+
+        setDiagnosis(session.diagnosis ?? '');
+
+        setDiagnosisSaved(
+          Boolean(session.diagnosis?.trim())
+        );
+
+        setInvoice(savedInvoice);
+
+      } catch (err) {
+
+        if (!cancelled) {
+          setError(errorMessage(err));
+          setLoadFailed(true);
+        }
+
+      } finally {
+
+        if (!cancelled) {
+          setLoading(false);
+        }
+
+      }
+
+    }
+
+    void load();
+
+    return () => {
+      cancelled = true;
+    };
+
+  }, [sessionId]);
+
+  // ==================== PREVIEW TOTALS ====================
+
+  const subtotal = items.reduce(
+
+    (sum, item) =>
+
+      sum +
+      (Number(item.unitPrice) || 0) *
+      (Number(item.quantity) || 0),
+
+    0
+
+  );
+
+  const total =
+    subtotal +
+    (Number(taxAmount) || 0) -
+    (Number(discount) || 0);
+
+  const locked = Boolean(invoice);
+
+  const disabled = busy || loading || loadFailed;
+
+  // ==================== ADD ITEM ====================
+
+  function addItem() {
+
+    if (locked || items.length >= 50) return;
+
+    setItems(previous => [
+
+      ...previous,
+
+      {
+        description: '',
+        quantity: 1,
+        unitPrice: '',
+      },
+
+    ]);
+
+  }
+
+  // ==================== REMOVE ITEM ====================
+
+  function removeItem(index: number) {
+
+    if (locked || items.length === 1) return;
+
+    setItems(previous =>
+      previous.filter((_, i) => i !== index)
+    );
+
+  }
+
+  // ==================== UPDATE ITEM ====================
+
+  function updateItem(
+    index: number,
+    patch: Partial<InvoiceItemInput>
+  ) {
+
+    setItems(previous =>
+
+      previous.map((item, i) =>
+
+        i === index
+          ? { ...item, ...patch }
+          : item
+
+      )
+
+    );
+
+  }
+
+  // ==================== SAVE DIAGNOSIS ====================
+
+  async function saveDiagnosis() {
+
+    if (busyRef.current) return;
+
+    const value = diagnosis.trim();
+
+    if (value.length < 5 || value.length > 10000) {
+
+      setError(
+        'Diagnosis must contain 5 to 10000 characters.'
+      );
+
+      return;
+
+    }
+
+    busyRef.current = true;
+
+    setBusy(true);
+
+    setError(null);
+
+    try {
+
+      await invoiceService.saveDiagnosis(
+        sessionId,
+        value
+      );
+
+      setDiagnosisSaved(true);
+
+      toast.success(
+        'Technical diagnosis saved successfully.'
+      );
+
+    } catch (err) {
+
+      setError(errorMessage(err));
+
+    } finally {
+
+      busyRef.current = false;
+
+      setBusy(false);
+
+    }
+
+  }
+
+  // ==================== CREATE INVOICE ====================
+
+  async function generateInvoice() {
+
+    if (
+      busyRef.current ||
+      invoice ||
+      loadFailed
+    ) return;
+
+    setError(null);
+
+    if (!diagnosisSaved) {
+
+      setError('Save the technical diagnosis first.');
+
+      return;
+
+    }
+
+    const invalidItem = items.some(item =>
+
+      item.description.trim().length < 3 ||
+
+      item.description.trim().length > 500 ||
+
+      !Number.isInteger(item.quantity) ||
+
+      item.quantity < 1 ||
+
+      item.quantity > 1000 ||
+
+      !isMoney(item.unitPrice) ||
+
+      Number(item.unitPrice) <= 0
+
+    );
+
+    if (invalidItem) {
+
+      setError(
+        'Enter a valid description, quantity and unit price for every item.'
+      );
+
+      return;
+
+    }
+
+    if (
+      !isMoney(taxAmount) ||
+      !isMoney(discount) ||
+      Number(discount) > subtotal ||
+      total <= 0
+    ) {
+
+      setError(
+        'Check the tax, discount and total amount.'
+      );
+
+      return;
+
+    }
+
+    busyRef.current = true;
+
+    setBusy(true);
+
+    try {
+
+      const result = await invoiceService.create({
+
+        supportSessionId: sessionId,
+
+        currency,
+
+        items: items.map(item => ({
+          description: item.description.trim(),
+          quantity: item.quantity,
+          unitPrice: item.unitPrice,
+        })),
+
+        taxAmount,
+
+        discount,
+
+        notes: notes.trim(),
+
+      });
+
+      setInvoice(result);
+
+      toast.success(
+        'Draft invoice generated successfully.'
+      );
+
+    } catch (err) {
+
+      setError(errorMessage(err));
+
+    } finally {
+
+      busyRef.current = false;
+
+      setBusy(false);
+
+    }
+
+  }
+
+  // ==================== PUBLISH ====================
+
+  async function publishInvoice() {
+
+    if (
+      !invoice ||
+      invoice.status !== 'DRAFT' ||
+      busyRef.current
+    ) return;
+
+    busyRef.current = true;
+
+    setBusy(true);
+
+    setError(null);
+
+    try {
+
+      const result =
+        await invoiceService.publish(invoice.id);
+
+      setPublished(result);
+
+      setInvoice(previous =>
+        previous
+          ? {
+              ...previous,
+              status: result.status,
+              paymentUrl: result.paymentUrl,
+            }
+          : null
+      );
+
+      toast.success(
+        'Customer invoice link generated.'
+      );
+
+    } catch (err) {
+
+      setError(errorMessage(err));
+
+    } finally {
+
+      busyRef.current = false;
+
+      setBusy(false);
+
+    }
+
+  }
+
+  // ==================== COPY INVOICE LINK ====================
+
+  async function copyLink() {
+
+    if (!published) return;
+
+    try {
+
+      await navigator.clipboard.writeText(
+        published.invoiceUrl
+      );
+
+      toast.success('Invoice link copied.');
+
+    } catch {
+
+      toast.error(
+        'Unable to copy. Select the link manually.'
+      );
+
+    }
+
+  }
+
+  // ==================== INTERFACE ====================
+
+  return (
+
+    <div className="space-y-6">
+
+      {/* TECHNICAL DIAGNOSIS */}
+
+      <section className="border border-slate-200 bg-white p-5">
+
+        <h2 className="font-display text-lg font-bold text-navy-900">
+
+          Technical Diagnosis
+
+        </h2>
+
+        <p className="mt-1 text-sm text-slate-500">
+
+          Record the issue identified and work performed.
+
+        </p>
+
+        <textarea
+
+          rows={4}
+
+          maxLength={10000}
+
+          value={diagnosis}
+
+          disabled={disabled || locked}
+
+          placeholder="Enter technical findings..."
+
+          onChange={event => {
+
+            setDiagnosis(event.target.value);
+
+            setDiagnosisSaved(false);
+
+          }}
+
+          className={`${inputClass} mt-4`}
+
+        />
+
+        <div className="mt-3 flex items-center gap-3">
+
+          <Button
+
+            type="button"
+
+            onClick={saveDiagnosis}
+
+            disabled={
+              disabled ||
+              locked ||
+              diagnosis.trim().length < 5
+            }
+
+          >
+
+            <Save className="h-4 w-4" />
+
+            Save Diagnosis
+
+          </Button>
+
+          {diagnosisSaved && (
+
+            <span className="flex items-center gap-1 text-sm text-emerald-700">
+
+              <CheckCircle2 className="h-4 w-4" />
+
+              Saved
+
+            </span>
+
+          )}
+
+        </div>
+
+      </section>
+
+      {/* INVOICE BUILDER */}
+
+      <section className="space-y-5 border border-slate-200 bg-white p-5">
+
+        <div className="flex items-center gap-3">
+
+          <Receipt className="h-6 w-6 text-navy-900" />
+
+          <div>
+
+            <h2 className="font-display text-lg font-bold text-navy-900">
+
+              Customer Invoice
+
+            </h2>
+
+            <p className="text-sm text-slate-500">
+
+              {customerName} — #{customerNumber}
+
+            </p>
+
+          </div>
+
+        </div>
+
+        {loading && (
+
+          <p className="text-sm text-slate-500">
+            Loading existing invoice information...
+          </p>
+
+        )}
+
+        {!invoice && !loading && !loadFailed && (
+
+          <>
+
+            {/* CURRENCY */}
+
+            <div>
+
+              <label className="mb-2 block text-sm font-semibold">
+
+                Billing Currency
+
+              </label>
+
+              <select
+
+                value={currency}
+
+                disabled={disabled}
+
+                onChange={event => setCurrency(
+                  event.target.value as CreateInvoiceInput['currency']
+                )}
+
+                className={inputClass}
+
+              >
+
+                <option value="USD">USD — US Dollar</option>
+
+                <option value="EUR">EUR — Euro</option>
+
+                <option value="GBP">GBP — British Pound</option>
+
+              </select>
+
+            </div>
+
+            {/* ITEMS */}
+
+            {items.map((item, index) => (
+
+              <div
+
+                key={index}
+
+                className="space-y-3 border border-slate-200 bg-slate-50 p-4"
+
+              >
+
+                <div className="flex items-center justify-between">
+
+                  <p className="text-sm font-semibold">
+
+                    Service Item {index + 1}
+
+                  </p>
+
+                  <button
+
+                    type="button"
+
+                    disabled={
+                      items.length === 1 || disabled
+                    }
+
+                    onClick={() => removeItem(index)}
+
+                    className="text-red-600 disabled:opacity-30"
+
+                    aria-label="Remove service item"
+
+                  >
+
+                    <Trash2 className="h-4 w-4" />
+
+                  </button>
+
+                </div>
+
+                <input
+
+                  value={item.description}
+
+                  disabled={disabled}
+
+                  maxLength={500}
+
+                  placeholder="Service description"
+
+                  className={inputClass}
+
+                  onChange={event => updateItem(
+                    index,
+                    { description: event.target.value }
+                  )}
+
+                />
+
+                <div className="grid grid-cols-2 gap-3">
+
+                  <div>
+
+                    <label className="mb-1 block text-xs">
+
+                      Quantity
+
+                    </label>
+
+                    <input
+
+                      type="number"
+
+                      min={1}
+
+                      max={1000}
+
+                      step={1}
+
+                      value={item.quantity}
+
+                      disabled={disabled}
+
+                      className={inputClass}
+
+                      onChange={event => updateItem(
+                        index,
+                        { quantity: Number(event.target.value) }
+                      )}
+
+                    />
+
+                  </div>
+
+                  <div>
+
+                    <label className="mb-1 block text-xs">
+
+                      Unit Price ({currency})
+
+                    </label>
+
+                    <input
+
+                      type="number"
+
+                      min="0.01"
+
+                      step="0.01"
+
+                      value={item.unitPrice}
+
+                      disabled={disabled}
+
+                      className={inputClass}
+
+                      onChange={event => updateItem(
+                        index,
+                        { unitPrice: event.target.value }
+                      )}
+
+                    />
+
+                  </div>
+
+                </div>
+
+                <p className="text-right text-sm font-semibold">
+
+                  Amount: {currency}{' '}
+
+                  {(
+                    item.quantity *
+                    (Number(item.unitPrice) || 0)
+                  ).toFixed(2)}
+
+                </p>
+
+              </div>
+
+            ))}
+
+            <Button
+
+              type="button"
+
+              variant="outline"
+
+              disabled={disabled || items.length >= 50}
+
+              onClick={addItem}
+
+            >
+
+              <Plus className="h-4 w-4" />
+
+              Add Service Item
+
+            </Button>
+
+            {/* TAX AND DISCOUNT */}
+
+            <div className="grid grid-cols-2 gap-4">
+
+              <div>
+
+                <label className="mb-2 block text-sm">
+
+                  Tax Amount
+
+                </label>
+
+                <input
+
+                  type="number"
+
+                  min={0}
+
+                  step="0.01"
+
+                  value={taxAmount}
+
+                  disabled={disabled}
+
+                  onChange={event =>
+                    setTaxAmount(event.target.value)
+                  }
+
+                  className={inputClass}
+
+                />
+
+              </div>
+
+              <div>
+
+                <label className="mb-2 block text-sm">
+
+                  Discount
+
+                </label>
+
+                <input
+
+                  type="number"
+
+                  min={0}
+
+                  step="0.01"
+
+                  value={discount}
+
+                  disabled={disabled}
+
+                  onChange={event =>
+                    setDiscount(event.target.value)
+                  }
+
+                  className={inputClass}
+
+                />
+
+              </div>
+
+            </div>
+
+            {/* NOTES */}
+
+            <textarea
+
+              rows={3}
+
+              maxLength={5000}
+
+              placeholder="Additional invoice notes (optional)"
+
+              value={notes}
+
+              disabled={disabled}
+
+              onChange={event => setNotes(event.target.value)}
+
+              className={inputClass}
+
+            />
+
+            {/* TOTALS */}
+
+            <div className="space-y-3 border-t border-slate-200 pt-4 text-sm">
+
+              <div className="flex justify-between">
+
+                <span>Subtotal</span>
+
+                <span>{currency} {subtotal.toFixed(2)}</span>
+
+              </div>
+
+              <div className="flex justify-between">
+
+                <span>Tax</span>
+
+                <span>{currency} {(Number(taxAmount) || 0).toFixed(2)}</span>
+
+              </div>
+
+              <div className="flex justify-between">
+
+                <span>Discount</span>
+
+                <span>−{currency} {(Number(discount) || 0).toFixed(2)}</span>
+
+              </div>
+
+              <div className="flex justify-between border-t border-slate-200 pt-4 text-xl font-bold text-navy-900">
+
+                <span>Total</span>
+
+                <span>{currency} {total.toFixed(2)}</span>
+
+              </div>
+
+            </div>
+
+            <Button
+
+              type="button"
+
+              disabled={disabled || !diagnosisSaved}
+
+              onClick={generateInvoice}
+
+            >
+
+              <Receipt className="h-4 w-4" />
+
+              Generate Invoice
+
+            </Button>
+
+          </>
+
+        )}
+
+        {/* GENERATED INVOICE */}
+
+        {invoice && (
+
+          <div className="space-y-4 border border-emerald-200 bg-emerald-50 p-5">
+
+            <div className="flex items-center gap-2 text-emerald-800">
+
+              <CheckCircle2 className="h-5 w-5" />
+
+              <strong>Invoice Generated</strong>
+
+            </div>
+
+            <p className="break-all text-sm">
+
+              {invoice.invoiceNumber}
+
+            </p>
+
+            <p className="text-sm">
+
+              Status: {invoice.status}
+
+            </p>
+
+            {invoice.items.map((item, index) => (
+
+              <div
+                key={index}
+                className="flex justify-between gap-3 text-sm"
+              >
+
+                <span>
+                  {item.description} × {item.quantity}
+                </span>
+
+                <span>
+                  {invoice.currency} {Number(item.amount).toFixed(2)}
+                </span>
+
+              </div>
+
+            ))}
+
+            <div className="border-t border-emerald-200 pt-3">
+
+              <p className="text-xs text-slate-500">
+
+                Total Payable
+
+              </p>
+
+              <p className="text-2xl font-bold text-navy-900">
+
+                {invoice.currency}{' '}
+
+                {Number(invoice.totalAmount).toFixed(2)}
+
+              </p>
+
+            </div>
+
+            {invoice.status === 'DRAFT' && (
+
+              <Button
+
+                type="button"
+
+                disabled={disabled}
+
+                onClick={publishInvoice}
+
+              >
+
+                Publish Invoice
+
+              </Button>
+
+            )}
+
+            {invoice.status !== 'DRAFT' && !published && (
+
+              <p className="text-sm text-slate-600">
+
+                This invoice has already been issued.
+
+                Its original public link cannot be retrieved
+                from the stored token hash.
+
+              </p>
+
+            )}
+
+          </div>
+
+        )}
+
+        {/* CUSTOMER INVOICE LINK */}
+
+        {published && (
+
+          <div className="space-y-4 border border-blue-200 bg-blue-50 p-5">
+
+            <h3 className="font-bold text-navy-900">
+
+              Customer Invoice Link
+
+            </h3>
+
+            <input
+
+              readOnly
+
+              value={published.invoiceUrl}
+
+              className={inputClass}
+
+            />
+
+            <div className="flex flex-wrap gap-3">
+
+              <Button
+
+                type="button"
+
+                onClick={copyLink}
+
+              >
+
+                <Copy className="h-4 w-4" />
+
+                Copy Invoice Link
+
+              </Button>
+
+              <a
+
+                href={published.invoiceUrl}
+
+                target="_blank"
+
+                rel="noopener noreferrer"
+
+                className="inline-flex items-center gap-2 border border-slate-300 bg-white px-4 py-2 text-sm"
+
+              >
+
+                <ExternalLink className="h-4 w-4" />
+
+                Open Invoice
+
+              </a>
+
+            </div>
+
+            <p className="text-xs text-slate-600">
+
+              Copy the invoice link before closing this
+              workspace.
+
+            </p>
+
+            {!published.paymentAvailable && (
+
+              <p className="text-sm text-amber-700">
+
+                Payment gateway is not configured yet.
+
+                The customer can view the invoice, but
+                cannot make an online payment.
+
+              </p>
+
+            )}
+
+          </div>
+
+        )}
+
+        {error && (
+
+          <p
+
+            role="alert"
+
+            className="border border-red-200 bg-red-50 p-3 text-sm text-red-700"
+
+          >
+
+            {error}
+
+          </p>
+
+        )}
+
+      </section>
+
+    </div>
+
+  );
+
+};

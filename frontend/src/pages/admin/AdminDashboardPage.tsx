@@ -1,258 +1,688 @@
+
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+
 import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
+  AgentSupportPanel,
+} from '@/components/support/AgentSupportPanel';
+
+import { InvoiceBuilder } from '@/components/invoice/InvoiceBuilder';
+
 import {
-  CheckCircle2,
-  ClipboardList,
-  Clock,
-  CreditCard,
-  DollarSign,
-  ShoppingBag,
+  getStoredAdminToken,
+} from '@/services/api';
+
+import {
+  useQuery,
+  useMutation,
+  useQueryClient,
+} from '@tanstack/react-query';
+
+import {
   Users,
+  Clock,
+  Headphones,
+  CheckCircle2,
+  Monitor,
+  RefreshCw,
 } from 'lucide-react';
-import { adminService } from '@/services/admin.service';
-import { LoadingSpinner } from '@/components/common/LoadingSpinner';
-import { ErrorState } from '@/components/common/StateFeedback';
-import { OnboardingStatusBadge, PaymentStatusBadge } from '@/components/common/StatusBadge';
-import { Badge } from '@/components/ui/Badge';
-import { formatCurrency, formatDate } from '@/utils/formatters';
-import type { ListQueryParams } from '@/types/api.types';
+
+import { apiClient } from '@/services/api';
+
+// ==================== TYPES ====================
+
+interface SupportSession {
+  id: string;
+  status: string;
+  category: string;
+  issue: string;
+  mode: string;
+  diagnosis: string | null;
+  createdAt: string;
+
+  customer: {
+    customerNumber: number;
+    name?: string;
+    email?: string;
+    phone?: string;
+  };
+}
+
+// ==================== API FUNCTIONS ====================
+
+async function getQueue(): Promise<SupportSession[]> {
+
+  const { data } = await apiClient.get('/agent/queue');
+
+  return data.data;
+
+}
+
+async function getAssignedSessions(): Promise<SupportSession[]> {
+
+  const { data } = await apiClient.get('/agent/sessions');
+
+  return data.data;
+
+}
+
+async function acceptSession(sessionId: string) {
+
+  const { data } = await apiClient.post(
+    `/agent/accept/${sessionId}`
+  );
+
+  return data.data;
+
+}
+
+// ==================== DASHBOARD ====================
 
 export const AdminDashboardPage: React.FC = () => {
-  const [dateRange, setDateRange] = useState<NonNullable<ListQueryParams['dateRange']>>('30d');
 
-  const { data, isLoading, isError, error, refetch } = useQuery({
-    queryKey: ['admin-dashboard', dateRange],
-    queryFn: () => adminService.getDashboardMetrics(dateRange),
+  const queryClient = useQueryClient();
+
+  const [selectedSession, setSelectedSession] =
+    useState<SupportSession | null>(null);
+
+  // ==================== PENDING QUEUE ====================
+
+  const queueQuery = useQuery({
+
+    queryKey: ['employee-support-queue'],
+
+    queryFn: getQueue,
+
+    refetchInterval: 5000,
+
+    retry: false,
+
   });
 
-  if (isLoading) {
-    return <LoadingSpinner label="Loading CRM executive analytics..." />;
-  }
+  // ==================== ASSIGNED CUSTOMERS ====================
 
-  if (isError || !data) {
-    return (
-      <ErrorState
-        description={error instanceof Error ? error.message : 'Unable to fetch dashboard analytics.'}
-        onRetry={() => refetch()}
-      />
-    );
-  }
+  const sessionsQuery = useQuery({
 
-  const kpiCards = [
-    { label: 'Total Customers', value: data.kpis.totalCustomers, icon: Users },
-    { label: 'Total Orders', value: data.kpis.totalOrders, icon: ShoppingBag },
-    {
-      label: 'Total Revenue',
-      value: formatCurrency(data.kpis.totalRevenue, data.kpis.currency),
-      icon: DollarSign,
+    queryKey: ['employee-assigned-sessions'],
+
+    queryFn: getAssignedSessions,
+
+    refetchInterval: 5000,
+
+    retry: false,
+
+  });
+
+  const queue = queueQuery.data ?? [];
+
+  const sessions = sessionsQuery.data ?? [];
+
+  const activeSessions = sessions.filter(
+    session => session.status === 'ACTIVE'
+  );
+
+  const closedSessions = sessions.filter(
+    session => session.status === 'CLOSED'
+  );
+
+  // ==================== ACCEPT REQUEST ====================
+
+  const acceptMutation = useMutation({
+
+    mutationFn: acceptSession,
+
+    onSuccess: async () => {
+
+      await queryClient.invalidateQueries({
+
+        queryKey: ['employee-support-queue'],
+
+      });
+
+      await queryClient.invalidateQueries({
+
+        queryKey: ['employee-assigned-sessions'],
+
+      });
+
     },
-    { label: 'Successful Payments', value: data.kpis.successfulPayments, icon: CheckCircle2 },
-    { label: 'Pending Payments', value: data.kpis.pendingPayments, icon: CreditCard },
-    { label: 'Completed Onboarding', value: data.kpis.completedOnboarding, icon: ClipboardList },
-    { label: 'Pending Onboarding', value: data.kpis.pendingOnboarding, icon: Clock },
+
+  });
+
+  // ==================== STATISTICS ====================
+
+  const statistics = [
+
+    {
+      title: 'Pending Requests',
+      value: queue.length,
+      icon: Clock,
+      color: 'text-amber-600',
+    },
+
+    {
+      title: 'Active Sessions',
+      value: activeSessions.length,
+      icon: Headphones,
+      color: 'text-blue-600',
+    },
+
+    {
+      title: 'Assigned Customers',
+      value: new Set(
+        sessions.map(s => s.customer.customerNumber)
+      ).size,
+      icon: Users,
+      color: 'text-navy-900',
+    },
+
+    {
+      title: 'Completed Sessions',
+      value: closedSessions.length,
+      icon: CheckCircle2,
+      color: 'text-emerald-600',
+    },
+
   ];
 
   return (
+
     <div className="space-y-8">
-      <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+
+      {/* HEADER */}
+
+      <div className="flex flex-wrap items-center justify-between gap-4">
+
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="font-display text-2xl font-bold text-navy-900">CRM Executive Overview</h1>
-            {data.isMockData && <Badge variant="warning">Demonstration Metrics</Badge>}
-          </div>
-          <p className="mt-1 text-xs text-slate-600">
-            Operational summary across customer acquisition, verified payments, and onboarding
-            completion.
+
+          <h1 className="font-display text-2xl font-bold text-navy-900">
+
+            Employee Support Dashboard
+
+          </h1>
+
+          <p className="mt-1 text-sm text-slate-500">
+
+            Manage incoming customer requests and active
+            technical support sessions.
+
           </p>
+
         </div>
 
-        <div className="flex items-center gap-2">
-          <label htmlFor="dashboard-date-range" className="text-xs font-medium text-slate-600">
-            Date Range:
-          </label>
-          <select
-            id="dashboard-date-range"
-            value={dateRange}
-            onChange={(e) => setDateRange(e.target.value as NonNullable<ListQueryParams['dateRange']>)}
-            className="rounded-sm border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-navy-900"
-          >
-            <option value="7d">Last 7 Days</option>
-            <option value="30d">Last 30 Days</option>
-            <option value="90d">Last 90 Days</option>
-            <option value="all">All Recorded Periods</option>
-          </select>
-        </div>
+        <button
+
+          type="button"
+
+          onClick={() => {
+
+            void queueQuery.refetch();
+
+            void sessionsQuery.refetch();
+
+          }}
+
+          className="flex items-center gap-2 border border-slate-300 bg-white px-4 py-2 text-sm"
+
+        >
+
+          <RefreshCw className="h-4 w-4" />
+
+          Refresh Dashboard
+
+        </button>
+
       </div>
 
-      {/* 7 KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-7">
-        {kpiCards.map((kpi) => {
-          const Icon = kpi.icon;
+      {/* API ERRORS */}
+
+      {(queueQuery.isError || sessionsQuery.isError) && (
+
+        <div className="border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+
+          {queueQuery.error?.message ||
+            sessionsQuery.error?.message ||
+            'Unable to load support sessions.'}
+
+        </div>
+
+      )}
+
+      {/* STATISTICS */}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+
+        {statistics.map(stat => {
+
+          const Icon = stat.icon;
+
           return (
-            <div key={kpi.label} className="border border-slate-200 bg-white p-4 shadow-subtle">
+
+            <div
+
+              key={stat.title}
+
+              className="border border-slate-200 bg-white p-5 shadow-card"
+
+            >
+
               <div className="flex items-center justify-between">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  {kpi.label}
-                </span>
-                <Icon className="h-4 w-4 text-corporate-blue" aria-hidden="true" />
+
+                <p className="text-sm text-slate-500">
+
+                  {stat.title}
+
+                </p>
+
+                <Icon className={`h-5 w-5 ${stat.color}`} />
+
               </div>
-              <p className="mt-3 font-display text-2xl font-bold text-navy-900 tabular-nums">
-                {kpi.value}
+
+              <p className="mt-4 text-3xl font-bold text-navy-900">
+
+                {queueQuery.isLoading ||
+                sessionsQuery.isLoading ||
+                queueQuery.isError ||
+                sessionsQuery.isError
+                  ? '—'
+                  : stat.value}
+
               </p>
+
             </div>
+
           );
+
         })}
+
       </div>
 
-      {/* Charts */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        <div className="lg:col-span-5 border border-slate-200 bg-white p-5 shadow-subtle">
-          <h2 className="font-display text-sm font-bold text-navy-900">Revenue Analytics</h2>
-          <p className="text-xs text-slate-500">Verified order volume across periods</p>
-          <div className="mt-4 h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={data.revenueSeries}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="period" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Area
-                  type="monotone"
-                  dataKey="revenue"
-                  stroke="#0B1B35"
-                  fill="#EFF6FF"
-                  strokeWidth={2}
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+      {/* PENDING REQUESTS */}
+
+      <section className="border border-slate-200 bg-white p-6">
+
+        <div className="mb-5 flex items-center justify-between">
+
+          <h2 className="font-display text-lg font-bold text-navy-900">
+
+            Incoming Support Requests
+
+          </h2>
+
+          <span className="bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+
+            {queue.length} Pending
+
+          </span>
+
         </div>
 
-        <div className="lg:col-span-4 border border-slate-200 bg-white p-5 shadow-subtle">
-          <h2 className="font-display text-sm font-bold text-navy-900">Customer Growth</h2>
-          <p className="text-xs text-slate-500">Total clients vs. completed onboarding</p>
-          <div className="mt-4 h-64">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.customerGrowthSeries}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
-                <XAxis dataKey="period" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} />
-                <Tooltip />
-                <Bar dataKey="customers" fill="#0B1B35" name="Customers" />
-                <Bar dataKey="onboarded" fill="#1D4ED8" name="Onboarded" />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+        {queueQuery.isLoading && (
 
-        <div className="lg:col-span-3 border border-slate-200 bg-white p-5 shadow-subtle">
-          <h2 className="font-display text-sm font-bold text-navy-900">Payment Distribution</h2>
-          <p className="text-xs text-slate-500">Status breakdown</p>
-          <div className="mt-4 h-48">
-            <ResponsiveContainer width="100%" height="100%">
-              <PieChart>
-                <Pie
-                  data={data.paymentDistribution}
-                  dataKey="count"
-                  nameKey="status"
-                  innerRadius={42}
-                  outerRadius={70}
-                  paddingAngle={3}
-                >
-                  {data.paymentDistribution.map((entry) => (
-                    <Cell key={entry.status} fill={entry.color} />
-                  ))}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
-          </div>
-          <div className="mt-2 space-y-1">
-            {data.paymentDistribution.map((item) => (
-              <div key={item.status} className="flex items-center justify-between text-xs">
-                <span className="flex items-center gap-2 text-slate-600">
-                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: item.color }} />
-                  {item.status}
-                </span>
-                <span className="font-semibold text-navy-900">{item.count}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+          <p className="py-8 text-center text-sm text-slate-500">
 
-      {/* Activity Lists */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        <div className="border border-slate-200 bg-white p-5 shadow-subtle">
-          <h2 className="font-display text-sm font-bold text-navy-900">Recent Transactions</h2>
-          <div className="mt-4 divide-y divide-slate-100">
-            {data.recentTransactions.map((tx) => (
-              <div key={tx.id} className="flex items-center justify-between py-3 text-xs">
+            Loading support requests...
+
+          </p>
+
+        )}
+
+        {!queueQuery.isLoading &&
+          !queueQuery.isError &&
+          queue.length === 0 && (
+
+          <p className="py-8 text-center text-sm text-slate-500">
+
+            No pending support requests.
+
+          </p>
+
+        )}
+
+        {acceptMutation.isError && (
+
+          <p className="mb-4 bg-red-50 p-3 text-sm text-red-700">
+
+            {acceptMutation.error.message}
+
+          </p>
+
+        )}
+
+        <div className="space-y-4">
+
+          {queue.map(session => (
+
+            <div
+
+              key={session.id}
+
+              className="border border-slate-200 p-4"
+
+            >
+
+              <div className="flex flex-wrap items-start justify-between gap-4">
+
                 <div>
-                  <p className="font-semibold text-navy-900">{tx.customerName}</p>
-                  <p className="font-mono text-[11px] text-slate-500">{tx.transactionId}</p>
-                </div>
-                <div className="text-right space-y-1">
-                  <p className="font-semibold text-navy-900 tabular-nums">
-                    {formatCurrency(tx.amount, tx.currency)}
+
+                  <h3 className="font-bold text-navy-900">
+
+                    Customer #{session.customer.customerNumber}
+
+                  </h3>
+
+                  <p className="mt-1 text-xs font-medium text-blue-600">
+
+                    {session.category}
+
                   </p>
-                  <PaymentStatusBadge status={tx.status} />
+
                 </div>
+
+                <button
+
+                  type="button"
+
+                  disabled={acceptMutation.isPending}
+
+                  onClick={() =>
+
+                    acceptMutation.mutate(session.id)
+
+                  }
+
+                  className="bg-navy-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+
+                >
+
+                  {acceptMutation.isPending &&
+                  acceptMutation.variables === session.id
+
+                    ? 'Accepting...'
+
+                    : 'Accept Request'}
+
+                </button>
+
               </div>
-            ))}
-          </div>
+
+              <p className="mt-4 text-sm text-slate-700">
+
+                {session.issue}
+
+              </p>
+
+              <div className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+
+                <Monitor className="h-4 w-4" />
+
+                {session.mode?.replaceAll('_', ' ')}
+
+              </div>
+
+            </div>
+
+          ))}
+
         </div>
 
-        <div className="border border-slate-200 bg-white p-5 shadow-subtle">
-          <h2 className="font-display text-sm font-bold text-navy-900">Recent Customers</h2>
-          <div className="mt-4 divide-y divide-slate-100">
-            {data.recentCustomers.map((c) => (
-              <div key={c.id} className="flex items-center justify-between py-3 text-xs">
+      </section>
+
+      {/* ACTIVE SESSIONS */}
+
+      <section className="border border-slate-200 bg-white p-6">
+
+        <h2 className="mb-5 font-display text-lg font-bold text-navy-900">
+
+          My Active Support Sessions
+
+        </h2>
+
+        {!sessionsQuery.isLoading &&
+          !sessionsQuery.isError &&
+          activeSessions.length === 0 && (
+
+          <p className="py-8 text-center text-sm text-slate-500">
+
+            You have no active support sessions.
+
+          </p>
+
+        )}
+
+        <div className="space-y-4">
+
+          {activeSessions.map(session => (
+
+            <div
+
+              key={session.id}
+
+              className="border border-emerald-200 bg-emerald-50/40 p-4"
+
+            >
+
+              <div className="flex flex-wrap items-center justify-between gap-4">
+
                 <div>
-                  <p className="font-semibold text-navy-900">{c.fullName}</p>
-                  <p className="text-slate-500">{c.companyName}</p>
+
+                  <p className="font-bold text-navy-900">
+
+                    Customer #{session.customer.customerNumber}
+
+                  </p>
+
+                  <p className="mt-1 text-sm text-slate-600">
+
+                    {session.customer.name ?? 'Guest Customer'}
+
+                  </p>
+
+                  <p className="mt-2 text-xs font-semibold text-emerald-700">
+
+                    ACTIVE
+
+                  </p>
+
                 </div>
-                <div className="text-right space-y-1">
-                  <p className="text-[11px] text-slate-500">{formatDate(c.createdAt)}</p>
-                  <OnboardingStatusBadge status={c.onboardingStatus} />
-                </div>
+
+                <button
+
+                  type="button"
+
+                  onClick={() => setSelectedSession(session)}
+
+                  className="flex items-center gap-2 bg-navy-900 px-4 py-2 text-sm text-white"
+
+                >
+
+                  <Headphones className="h-4 w-4" />
+
+                  Open Session
+
+                </button>
+
               </div>
-            ))}
-          </div>
+
+              <p className="mt-3 text-sm text-slate-600">
+
+                {session.issue}
+
+              </p>
+
+            </div>
+
+          ))}
+
         </div>
 
-        <div className="border border-slate-200 bg-white p-5 shadow-subtle">
-          <h2 className="font-display text-sm font-bold text-navy-900">Recent Onboarding Activity</h2>
-          <div className="mt-4 divide-y divide-slate-100">
-            {data.recentOnboarding.map((s) => (
-              <div key={s.sessionId} className="flex items-center justify-between py-3 text-xs">
-                <div>
-                  <p className="font-semibold text-navy-900">{s.companyName}</p>
-                  <p className="text-slate-500">{s.serviceName}</p>
-                </div>
-                <div className="text-right space-y-1">
-                  <p className="font-semibold text-navy-900 tabular-nums">{s.completionPercentage}%</p>
-                  <OnboardingStatusBadge status={s.status} />
-                </div>
-              </div>
-            ))}
+      </section>
+
+      {/* SELECTED CUSTOMER WORKSPACE */}
+
+      {selectedSession && (
+
+        <section className="border border-slate-200 bg-white p-6 shadow-card">
+
+          <div className="flex items-center justify-between">
+
+            <h2 className="font-display text-lg font-bold text-navy-900">
+
+              Customer Support Workspace
+
+            </h2>
+
+            <button
+
+              type="button"
+
+              onClick={() => setSelectedSession(null)}
+
+              className="text-sm text-slate-500"
+
+            >
+
+              Close
+
+            </button>
+
           </div>
-        </div>
-      </div>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+
+            <div>
+
+              <p className="text-xs text-slate-500">
+
+                Customer Number
+
+              </p>
+
+              <p className="font-bold">
+
+                {selectedSession.customer.customerNumber}
+
+              </p>
+
+            </div>
+
+            <div>
+
+              <p className="text-xs text-slate-500">
+
+                Customer Name
+
+              </p>
+
+              <p className="font-bold">
+
+                {selectedSession.customer.name ??
+                  'Guest Customer'}
+
+              </p>
+
+            </div>
+
+            <div>
+
+              <p className="text-xs text-slate-500">
+
+                Service Category
+
+              </p>
+
+              <p className="font-bold">
+
+                {selectedSession.category}
+
+              </p>
+
+            </div>
+
+            <div>
+
+              <p className="text-xs text-slate-500">
+
+                Assistance Mode
+
+              </p>
+
+              <p className="font-bold">
+
+                {selectedSession.mode?.replaceAll('_', ' ')}
+
+              </p>
+
+            </div>
+
+          </div>
+
+          <div className="mt-5 border border-slate-200 bg-slate-50 p-4">
+
+            <p className="text-xs font-semibold text-slate-500">
+
+              Reported Issue
+
+            </p>
+
+            <p className="mt-2 text-sm">
+
+              {selectedSession.issue}
+
+            </p>
+
+          </div>
+
+          <div className="mt-6">
+
+              <AgentSupportPanel
+
+                key={selectedSession.id}
+
+                sessionId={selectedSession.id}
+
+                employeeToken={getStoredAdminToken() ?? ''}
+
+                customerNumber={
+                  selectedSession.customer.customerNumber
+                }
+
+                mode={selectedSession.mode}
+
+              />
+
+              <div className="mt-6">
+
+                <InvoiceBuilder
+
+                  key={selectedSession.id}
+
+                  sessionId={selectedSession.id}
+
+                  customerNumber={
+                    selectedSession.customer.customerNumber
+                  }
+
+                  customerName={
+                    selectedSession.customer.name ??
+                    'Guest Customer'
+                  }
+
+                  existingDiagnosis={
+                    selectedSession.diagnosis
+                  }
+
+                />
+
+              </div>
+
+            </div>
+
+        </section>
+
+      )}
+
     </div>
+
   );
+
 };

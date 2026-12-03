@@ -1,0 +1,152 @@
+import axios from "axios";
+import ApiError from "../utils/ApiError.js";
+
+const BASE_URL = process.env.PAYPAL_BASE_URL ||
+    "https://api-m.sandbox.paypal.com";
+
+// ==================== ACCESS TOKEN ====================
+
+export const getPayPalAccessToken = async () => {
+
+    const clientId = process.env.PAYPAL_CLIENT_ID;
+    const clientSecret = process.env.PAYPAL_CLIENT_SECRET;
+
+    if (!clientId || !clientSecret) {
+        throw new ApiError(
+            503,
+            "PayPal credentials not configured"
+        );
+    }
+
+    const response = await axios.post(
+        `${BASE_URL}/v1/oauth2/token`,
+        "grant_type=client_credentials",
+        {
+            auth: {
+                username: clientId,
+                password: clientSecret
+            },
+            headers: {
+                "Content-Type":
+                    "application/x-www-form-urlencoded"
+            },
+            timeout: 15000
+        }
+    );
+
+    return response.data.access_token;
+};
+
+// ==================== COMMON REQUEST ====================
+
+const paypalRequest = async (
+    method,
+    path,
+    data,
+    requestId
+) => {
+
+    const token = await getPayPalAccessToken();
+
+    const headers = {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Prefer: "return=representation"
+    };
+
+    if (requestId) {
+        headers["PayPal-Request-Id"] = requestId;
+    }
+
+    const response = await axios({
+        method,
+        url: `${BASE_URL}${path}`,
+        data,
+        headers,
+        timeout: 20000
+    });
+
+    return response.data;
+};
+
+// ==================== CREATE PAYPAL ORDER ====================
+
+export const createPayPalOrder = async (order) => {
+
+    return paypalRequest(
+        "POST",
+        "/v2/checkout/orders",
+        {
+            intent: "CAPTURE",
+
+            purchase_units: [
+                {
+                    reference_id: order.id,
+
+                    amount: {
+                        currency_code: order.currency,
+                        value: order.amount.toFixed(2)
+                    }
+                }
+            ]
+        },
+        order.id
+    );
+};
+
+// ==================== CAPTURE PAYMENT ====================
+
+export const capturePayPalOrder = async (
+    paypalOrderId,
+    paymentId
+) => {
+
+    return paypalRequest(
+        "POST",
+        `/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}/capture`,
+        {},
+        `cap-${paymentId}`
+    );
+};
+
+// ==================== GET PAYPAL ORDER ====================
+
+export const getPayPalOrder = async (paypalOrderId) => {
+
+    return paypalRequest(
+        "GET",
+        `/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`
+    );
+};
+
+// ==================== WEBHOOK VERIFICATION ====================
+
+export const verifyPayPalWebhook = async (
+    headers,
+    event
+) => {
+
+    if (!process.env.PAYPAL_WEBHOOK_ID) {
+        throw new ApiError(
+            503,
+            "PayPal webhook not configured"
+        );
+    }
+
+    const result = await paypalRequest(
+        "POST",
+        "/v1/notifications/verify-webhook-signature",
+        {
+            auth_algo: headers["paypal-auth-algo"],
+            cert_url: headers["paypal-cert-url"],
+            transmission_id: headers["paypal-transmission-id"],
+            transmission_sig: headers["paypal-transmission-sig"],
+            transmission_time: headers["paypal-transmission-time"],
+
+            webhook_id: process.env.PAYPAL_WEBHOOK_ID,
+            webhook_event: event
+        }
+    );
+
+    return result.verification_status === "SUCCESS";
+};

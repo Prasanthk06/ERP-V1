@@ -3,20 +3,13 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
-  Briefcase,
   ChevronRight,
-  ClipboardCheck,
-  CreditCard,
   LayoutDashboard,
   LogOut,
   Menu,
-  MessageSquareText,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
-  Settings,
-  ShoppingBag,
-  Users,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -30,15 +23,13 @@ import { cn } from '@/utils/cn';
 import { formatDateTime } from '@/utils/formatters';
 
 const SIDEBAR_LINKS = [
-  { to: '/admin/dashboard', label: 'Overview', icon: LayoutDashboard, visible: true },
-  { to: '/admin/customers', label: 'Customers', icon: Users, visible: true },
-  { to: '/admin/services', label: 'Services', icon: Briefcase, visible: env.enableAdminServiceManagement },
-  { to: '/admin/orders', label: 'Orders', icon: ShoppingBag, visible: true },
-  { to: '/admin/payments', label: 'Payments', icon: CreditCard, visible: true },
-  { to: '/admin/onboarding', label: 'Onboarding', icon: ClipboardCheck, visible: true },
-  { to: '/admin/conversations', label: 'Conversations', icon: MessageSquareText, visible: env.enableAiChat },
-  { to: '/admin/settings', label: 'Settings', icon: Settings, visible: true },
-].filter((item) => item.visible);
+  {
+    to: '/admin/dashboard',
+    label: 'Support Dashboard',
+    icon: LayoutDashboard,
+    visible: true,
+  },
+];
 
 export const AdminLayout: React.FC = () => {
   const navigate = useNavigate();
@@ -55,8 +46,9 @@ export const AdminLayout: React.FC = () => {
   const [globalQuery, setGlobalQuery] = useState('');
 
   const { data: notifications = [], refetch: refetchNotifs } = useQuery({
-    queryKey: ['admin-notifications'],
-    queryFn: () => adminService.getNotifications(),
+  queryKey: ['admin-notifications'],
+  queryFn: () => adminService.getNotifications(),
+  enabled: false,
   });
 
   const unreadCount = notifications.filter((n) => !n.read).length;

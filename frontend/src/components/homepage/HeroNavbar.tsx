@@ -1,7 +1,7 @@
 import React from 'react';
 import { motion } from 'motion/react';
+import { BrandLogo } from '@/components/common/BrandLogo';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
-import { siteConfig } from '@/config/site.config';
 import { cn } from '@/utils/cn';
 
 interface HeroNavbarProps {
@@ -57,39 +57,10 @@ export const HeroNavbar: React.FC<HeroNavbarProps> = ({
               e.preventDefault();
               onNavigateHome();
             }}
-            className="hero-nav-logo inline-flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF]"
+            className="hero-nav-logo inline-flex items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF]"
             aria-label="Lin and S Corporation Home"
           >
-            <svg
-              width="28"
-              height="28"
-              viewBox="0 0 32 32"
-              fill="none"
-              xmlns="http://www.w3.org/2000/svg"
-              aria-hidden="true"
-              className="shrink-0"
-            >
-              <path
-                d="M7 6V25H16"
-                stroke="#F5F5F5"
-                strokeWidth="2.2"
-                strokeLinecap="square"
-              />
-              <path
-                d="M24 10.5C24 8.567 22.433 7 20.5 7H17.5C15.567 7 14 8.567 14 10.5C14 12.433 15.567 14 17.5 14H20.5C22.433 14 24 15.567 24 17.5V19.5C24 21.433 22.433 23 20.5 23H14"
-                stroke="#2855FF"
-                strokeWidth="2.2"
-                strokeLinecap="square"
-              />
-            </svg>
-            <div className="flex flex-col leading-none">
-              <span className="font-editorial-sans text-sm font-medium tracking-[0.12em] text-[#F5F5F5] uppercase">
-                Lin &amp; S
-              </span>
-              <span className="mt-0.5 text-[9px] font-normal tracking-[0.26em] text-[#A3A3A3] uppercase">
-                {siteConfig.companyName.replace('Lin and S ', '')}
-              </span>
-            </div>
+            <BrandLogo variant="light" compact />
           </a>
         </div>
 

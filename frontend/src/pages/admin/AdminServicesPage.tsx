@@ -15,6 +15,7 @@ import { Modal } from '@/components/ui/Modal';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { env } from '@/config/env';
 import { serviceManagementSchema, type ServiceManagementFormValues } from '@/schemas/forms.schema';
+import { useAppStore } from '@/store/useAppStore';
 import { formatCurrency } from '@/utils/formatters';
 import type { CorporateService } from '@/types/domain.types';
 import { useNavigate } from 'react-router-dom';
@@ -22,6 +23,8 @@ import { useNavigate } from 'react-router-dom';
 export const AdminServicesPage: React.FC = () => {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const adminUser = useAppStore((s) => s.adminUser);
+  const canEditCatalog = env.useMockApi || Boolean(adminUser?.permissions.manageServices);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingService, setEditingService] = useState<CorporateService | null>(null);
   const [toggleTarget, setToggleTarget] = useState<CorporateService | null>(null);
@@ -150,10 +153,14 @@ export const AdminServicesPage: React.FC = () => {
             landing catalog.
           </p>
         </div>
-        <Button type="button" onClick={openCreateModal}>
-          <Plus className="h-4 w-4" />
-          Add Corporate Service
-        </Button>
+        {canEditCatalog ? (
+          <Button type="button" onClick={openCreateModal}>
+            <Plus className="h-4 w-4" />
+            Add Corporate Service
+          </Button>
+        ) : (
+          <Badge variant="neutral">Read-Only Catalog (ADMIN role required to edit)</Badge>
+        )}
       </div>
 
       {isLoading ? (
@@ -199,6 +206,7 @@ export const AdminServicesPage: React.FC = () => {
                         type="button"
                         size="sm"
                         variant="outline"
+                        disabled={!canEditCatalog}
                         onClick={() => openEditModal(svc)}
                       >
                         <Edit3 className="h-3.5 w-3.5" />
@@ -208,6 +216,7 @@ export const AdminServicesPage: React.FC = () => {
                         type="button"
                         size="sm"
                         variant="ghost"
+                        disabled={!canEditCatalog}
                         onClick={() => setToggleTarget(svc)}
                       >
                         <Power className="h-3.5 w-3.5" />

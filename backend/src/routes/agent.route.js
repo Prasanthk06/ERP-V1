@@ -3,54 +3,47 @@ import express from "express";
 import {
     getPendingSessions,
     acceptSession,
+    autoClaimNextSession,
+    joinCallAsSuperTech,
     getAssignedSessions,
     getSessionDetails,
     updateDiagnosis,
-    closeSession
+    closeSession,
 } from "../controllers/support.controller.js";
 
 import {
     authenticate,
-    authorize
+    authorize,
 } from "../middleware/auth.middleware.js";
 
 import validate from "../middleware/validate.middleware.js";
 
 import {
-    diagnosisSchema
+    diagnosisSchema,
 } from "../validators/support.validator.js";
 
 const router = express.Router();
 
-// ==================== EMPLOYEE PROTECTION ====================
+// ==================== STAFF PORTAL PROTECTION ====================
 
-router.use(authenticate, authorize("AGENT"));
+router.use(authenticate, authorize("AGENT", "SUPER_TECHNICIAN", "ADMIN"));
 
-// ==================== SUPPORT QUEUE ====================
+// ==================== SUPPORT QUEUE & SESSIONS ====================
 
 router.get("/queue", getPendingSessions);
-
-// ==================== ASSIGNED SESSIONS ====================
-
 router.get("/sessions", getAssignedSessions);
-
-// ==================== ACCEPT CUSTOMER ====================
-
 router.post("/accept/:id", acceptSession);
-
-// ==================== SESSION DETAILS ====================
-
+router.post("/auto-claim", authorize("AGENT"), autoClaimNextSession);
+router.post("/join/:id", authorize("SUPER_TECHNICIAN", "ADMIN"), joinCallAsSuperTech);
 router.get("/sessions/:id", getSessionDetails);
 
-// ==================== RECORD DIAGNOSIS ====================
+// ==================== DIAGNOSIS & CLOSE ====================
 
 router.patch(
     "/diagnosis/:id",
     validate(diagnosisSchema),
     updateDiagnosis
 );
-
-// ==================== CLOSE SESSION ====================
 
 router.patch("/close/:id", closeSession);
 

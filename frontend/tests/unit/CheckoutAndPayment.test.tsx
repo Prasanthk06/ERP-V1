@@ -50,10 +50,17 @@ describe('Checkout and Payment Verification Flow', () => {
     expect(screen.getByRole('button', { name: /Retry Payment/i })).toBeInTheDocument();
   });
 
-  it('displays verified success and onboarding CTA for paid order', async () => {
+  it('displays verified success, formal receipt breakdown, and onboarding CTA for paid order', async () => {
     renderCheckoutApp('/payment/status?orderId=ord-5001');
 
     expect(await screen.findByText(/Payment Verified Successfully/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { level: 1, name: /RECEIPT LSC-2026-5001/i })
+    ).toBeInTheDocument();
+    expect(screen.getByText(/Net Total/i)).toBeInTheDocument();
+    expect(screen.getByText(/Payment Details/i)).toBeInTheDocument();
+    expect(screen.getByText(/Company Registration Number/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Actions/i })).toBeInTheDocument();
     expect(
       screen.getByRole('button', { name: /Continue to 5-Question Onboarding/i })
     ).toBeInTheDocument();

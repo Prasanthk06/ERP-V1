@@ -181,7 +181,7 @@ export const ServiceDetailsModal: React.FC<ServiceDetailsModalProps> = ({
                     onRequestQuote(service);
                   }}
                 >
-                  Request Quotation
+                  {!service.isPlaceholder ? 'Start Support Intake' : 'Request Quotation'}
                   <ArrowRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
               ) : (

@@ -32,7 +32,7 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onScrollToNextSection 
     <section
       id="home"
       ref={heroRef}
-      className="cinematic-hero-root relative flex h-[100svh] min-h-[640px] w-full flex-col justify-between overflow-hidden"
+      className="cinematic-hero-root relative flex min-h-[100svh] w-full flex-col justify-between overflow-hidden"
     >
       {/* Background Three.js Curved Glass + Intertwined Metallic Blue Ribbon */}
       <div className="hero-webgl-wrapper absolute inset-0 z-0">
@@ -47,12 +47,11 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onScrollToNextSection 
       {/* Top Spacer for Fixed Minimal Navbar */}
       <div className="h-20 shrink-0" aria-hidden="true" />
 
-      {/* Asymmetrical Editorial Content (~35-40% from top on desktop) */}
-      <div className="relative z-10 mx-auto my-auto w-full px-4 pt-6 sm:px-[5%] lg:pt-12">
+      {/* Minimalistic Service-First Hero Content */}
+      <div className="relative z-10 mx-auto my-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
         <HeroTypography />
 
-        {/* Right-side Corporate Information Block on desktop; stacked cleanly below on mobile */}
-        <div className="mt-6 lg:absolute lg:right-[8%] lg:top-[10%] lg:mt-0">
+        <div className="mt-6 border-t border-white/10 pt-4">
           <CompanyInformation />
         </div>
       </div>

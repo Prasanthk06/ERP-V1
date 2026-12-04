@@ -61,17 +61,29 @@ export const AppRouter: React.FC = () => {
         <Route path="/invoice/:token"element={<InvoicePage />}/>
 
         <Route path="/admin/login" element={<AdminLoginPage />} />
+        <Route path="/employee/login" element={<AdminLoginPage />} />
+        <Route path="/technician/login" element={<Navigate to="/employee/login" replace />} />
+        <Route path="/super-tech/login" element={<AdminLoginPage />} />
+
+        {/* Shared Portal Shell (Employee, Admin, Super Technician) */}
         <Route element={<ProtectedAdminRoute />}>
           <Route element={<AdminLayout />}>
             <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
-            <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
-            <Route path="/admin/customers" element={<AdminCustomersPage />} />
-            <Route path="/admin/services" element={<AdminServicesPage />} />
-            <Route path="/admin/orders" element={<AdminOrdersPage />} />
-            <Route path="/admin/payments" element={<AdminPaymentsPage />} />
-            <Route path="/admin/onboarding" element={<AdminOnboardingPage />} />
+            <Route path="/employee/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/technician/dashboard" element={<Navigate to="/employee/dashboard" replace />} />
+            <Route path="/super-tech/dashboard" element={<AdminDashboardPage />} />
             <Route path="/admin/conversations" element={<AdminConversationsPage />} />
-            <Route path="/admin/settings" element={<AdminSettingsPage />} />
+
+            {/* Admin-Only Complete Platform Access */}
+            <Route element={<ProtectedAdminRoute allowedRoles={['ADMIN']} />}>
+              <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+              <Route path="/admin/customers" element={<AdminCustomersPage />} />
+              <Route path="/admin/services" element={<AdminServicesPage />} />
+              <Route path="/admin/orders" element={<AdminOrdersPage />} />
+              <Route path="/admin/payments" element={<AdminPaymentsPage />} />
+              <Route path="/admin/onboarding" element={<AdminOnboardingPage />} />
+              <Route path="/admin/settings" element={<AdminSettingsPage />} />
+            </Route>
           </Route>
         </Route>
 

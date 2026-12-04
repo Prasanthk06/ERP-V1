@@ -3,13 +3,20 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
+  Briefcase,
   ChevronRight,
+  ClipboardCheck,
+  CreditCard,
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Settings,
+  ShoppingBag,
+  Users,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -17,17 +24,80 @@ import { BrandLogo } from '@/components/common/BrandLogo';
 import { Badge } from '@/components/ui/Badge';
 import { env } from '@/config/env';
 import { adminService } from '@/services/admin.service';
-import { authService } from '@/services/auth.service';
+import {
+  authService,
+  getPortalDashboardPath,
+  getUserPortalRole,
+  type StaffRole,
+} from '@/services/auth.service';
 import { useAppStore } from '@/store/useAppStore';
 import { cn } from '@/utils/cn';
 import { formatDateTime } from '@/utils/formatters';
 
-const SIDEBAR_LINKS = [
+interface SidebarLinkItem {
+  to: string;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+  visible: boolean;
+  allowedRoles: StaffRole[];
+}
+
+const SIDEBAR_LINKS: SidebarLinkItem[] = [
   {
     to: '/admin/dashboard',
     label: 'Support Dashboard',
     icon: LayoutDashboard,
     visible: true,
+    allowedRoles: ['ADMIN', 'AGENT', 'SUPER_TECHNICIAN'],
+  },
+  {
+    to: '/admin/customers',
+    label: 'Customers',
+    icon: Users,
+    visible: true,
+    allowedRoles: ['ADMIN'],
+  },
+  {
+    to: '/admin/services',
+    label: 'Services',
+    icon: Briefcase,
+    visible: env.enableAdminServiceManagement,
+    allowedRoles: ['ADMIN'],
+  },
+  {
+    to: '/admin/orders',
+    label: 'Orders & Invoices',
+    icon: ShoppingBag,
+    visible: true,
+    allowedRoles: ['ADMIN'],
+  },
+  {
+    to: '/admin/payments',
+    label: 'Payments',
+    icon: CreditCard,
+    visible: true,
+    allowedRoles: ['ADMIN'],
+  },
+  {
+    to: '/admin/onboarding',
+    label: 'Onboarding Intake',
+    icon: ClipboardCheck,
+    visible: true,
+    allowedRoles: ['ADMIN'],
+  },
+  {
+    to: '/admin/conversations',
+    label: 'Support Sessions',
+    icon: MessageSquare,
+    visible: env.enableAiChat,
+    allowedRoles: ['ADMIN', 'AGENT', 'SUPER_TECHNICIAN'],
+  },
+  {
+    to: '/admin/settings',
+    label: 'Settings',
+    icon: Settings,
+    visible: true,
+    allowedRoles: ['ADMIN'],
   },
 ];
 
@@ -46,15 +116,32 @@ export const AdminLayout: React.FC = () => {
   const [globalQuery, setGlobalQuery] = useState('');
 
   const { data: notifications = [], refetch: refetchNotifs } = useQuery({
-  queryKey: ['admin-notifications'],
-  queryFn: () => adminService.getNotifications(),
-  enabled: false,
+    queryKey: ['admin-notifications'],
+    queryFn: () => adminService.getNotifications(),
+    refetchInterval: 5000,
+    retry: false,
   });
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
+  const portalHome = getPortalDashboardPath(adminUser);
+  const userRole = getUserPortalRole(adminUser) ?? 'AGENT';
+  const isAdmin = userRole === 'ADMIN';
+  const portalLabel =
+    userRole === 'ADMIN'
+      ? 'Admin Portal'
+      : userRole === 'SUPER_TECHNICIAN'
+        ? 'Super Technician Portal'
+        : 'Employee Portal';
+
+  const navLinks = SIDEBAR_LINKS.filter(
+    (item) => item.visible && item.allowedRoles.includes(userRole)
+  ).map((item) =>
+    item.label === 'Support Dashboard' ? { ...item, to: portalHome } : item
+  );
+
   const currentModule =
-    SIDEBAR_LINKS.find((link) => location.pathname.startsWith(link.to))?.label ?? 'CRM';
+    navLinks.find((link) => location.pathname.startsWith(link.to))?.label ?? 'CRM';
 
   const handleLogout = async () => {
     await authService.logout();
@@ -76,18 +163,18 @@ export const AdminLayout: React.FC = () => {
       {/* Desktop Sidebar */}
       <aside
         className={cn(
-          'hidden border-r border-slate-200 bg-navy-950 text-slate-200 lg:flex lg:flex-col transition-all duration-200',
+          'hidden border-r border-white/[0.08] bg-[#080C14] text-slate-300 lg:flex lg:flex-col transition-all duration-200',
           collapsed ? 'w-20' : 'w-64'
         )}
       >
-        <div className="flex h-16 items-center justify-between border-b border-navy-800 px-4">
-          <Link to="/admin/dashboard" className="overflow-hidden">
+        <div className="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
+          <Link to={portalHome} className="overflow-hidden">
             <BrandLogo variant="light" compact />
           </Link>
         </div>
 
-        <nav className="flex-1 space-y-1 px-3 py-4" aria-label="CRM Modules">
-          {SIDEBAR_LINKS.map((item) => {
+        <nav className="flex-1 space-y-1 px-3 py-5" aria-label="CRM Modules">
+          {navLinks.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -95,10 +182,10 @@ export const AdminLayout: React.FC = () => {
                 to={item.to}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-medium transition-colors',
+                    'flex items-center gap-3 rounded-md border-l-2 px-3 py-2.5 text-[13px] font-medium transition-colors duration-150',
                     isActive
-                      ? 'bg-navy-800 text-white'
-                      : 'text-slate-300 hover:bg-navy-900 hover:text-white'
+                      ? 'border-[#2855FF] bg-white/[0.07] text-white'
+                      : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
                   )
                 }
               >
@@ -144,8 +231,8 @@ export const AdminLayout: React.FC = () => {
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex w-64 flex-col bg-navy-950 text-slate-200">
-            <div className="flex h-16 items-center justify-between border-b border-navy-800 px-4">
+          <aside className="relative z-10 flex w-64 flex-col bg-[#080C14] text-slate-300">
+            <div className="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
               <BrandLogo variant="light" compact />
               <button
                 type="button"
@@ -157,7 +244,7 @@ export const AdminLayout: React.FC = () => {
               </button>
             </div>
             <nav className="flex-1 space-y-1 px-3 py-4">
-              {SIDEBAR_LINKS.map((item) => {
+              {navLinks.map((item) => {
                 const Icon = item.icon;
                 return (
                   <NavLink
@@ -166,8 +253,10 @@ export const AdminLayout: React.FC = () => {
                     onClick={() => setMobileNavOpen(false)}
                     className={({ isActive }) =>
                       cn(
-                        'flex items-center gap-3 rounded-sm px-3 py-2.5 text-sm font-medium',
-                        isActive ? 'bg-navy-800 text-white' : 'text-slate-300 hover:bg-navy-900'
+                        'flex items-center gap-3 rounded-md border-l-2 px-3 py-2.5 text-[13px] font-medium transition-colors',
+                        isActive
+                          ? 'border-[#2855FF] bg-white/[0.07] text-white'
+                          : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-white'
                       )
                     }
                   >
@@ -205,8 +294,8 @@ export const AdminLayout: React.FC = () => {
                 <Menu className="h-5 w-5" />
               </button>
               <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-xs text-slate-500">
-                <Link to="/admin/dashboard" className="hover:text-navy-900">
-                  Admin CRM
+                <Link to={portalHome} className="hover:text-navy-900">
+                  {portalLabel}
                 </Link>
                 <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
                 <span className="font-semibold text-navy-900">{currentModule}</span>
@@ -214,22 +303,24 @@ export const AdminLayout: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-3">
-              <form onSubmit={handleGlobalSearch} className="hidden md:block">
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    value={globalQuery}
-                    onChange={(e) => setGlobalQuery(e.target.value)}
-                    placeholder="Search customers..."
-                    aria-label="Global CRM customer search"
-                    className="h-8 w-52 rounded-sm border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-navy-900 focus:border-corporate-blue focus:bg-white focus:outline-none"
-                  />
-                </div>
-              </form>
+              {isAdmin && (
+                <form onSubmit={handleGlobalSearch} className="hidden md:block">
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 top-2.5 h-3.5 w-3.5 text-slate-400"
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="search"
+                      value={globalQuery}
+                      onChange={(e) => setGlobalQuery(e.target.value)}
+                      placeholder="Search customers..."
+                      aria-label="Global CRM customer search"
+                      className="h-8 w-52 rounded-sm border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-navy-900 focus:border-corporate-blue focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </form>
+              )}
 
               {env.useMockApi && (
                 <Badge variant="warning" className="hidden sm:inline-flex">
@@ -270,15 +361,21 @@ export const AdminLayout: React.FC = () => {
                       </button>
                     </div>
                     <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
-                      {notifications.map((n) => (
-                        <div key={n.id} className={cn('px-4 py-3', !n.read && 'bg-blue-50/40')}>
-                          <p className="text-xs font-semibold text-navy-900">{n.title}</p>
-                          <p className="mt-0.5 text-[11px] text-slate-600">{n.description}</p>
-                          <p className="mt-1 text-[10px] text-slate-400">
-                            {formatDateTime(n.createdAt)}
-                          </p>
-                        </div>
-                      ))}
+                      {notifications.length === 0 ? (
+                        <p className="px-4 py-6 text-center text-xs text-slate-500">
+                          No pending support notifications.
+                        </p>
+                      ) : (
+                        notifications.map((n) => (
+                          <div key={n.id} className={cn('px-4 py-3', !n.read && 'bg-blue-50/40')}>
+                            <p className="text-xs font-semibold text-navy-900">{n.title}</p>
+                            <p className="mt-0.5 text-[11px] text-slate-600">{n.description}</p>
+                            <p className="mt-1 text-[10px] text-slate-400">
+                              {formatDateTime(n.createdAt)}
+                            </p>
+                          </div>
+                        ))
+                      )}
                     </div>
                   </div>
                 )}
@@ -286,8 +383,8 @@ export const AdminLayout: React.FC = () => {
 
               <div className="hidden border-l border-slate-200 pl-3 sm:block text-right">
                 <p className="text-xs font-semibold text-navy-900">{adminUser?.name}</p>
-                <p className="text-[10px] uppercase tracking-wider text-slate-500">
-                  {adminUser?.role.replace('_', ' ')}
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#2563EB]">
+                  {portalLabel}
                 </p>
               </div>
             </div>

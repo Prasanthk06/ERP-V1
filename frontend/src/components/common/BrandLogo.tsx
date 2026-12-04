@@ -1,6 +1,5 @@
 import React from 'react';
 import { cn } from '@/utils/cn';
-import { siteConfig } from '@/config/site.config';
 
 interface BrandLogoProps {
   variant?: 'dark' | 'light';
@@ -8,58 +7,65 @@ interface BrandLogoProps {
   className?: string;
 }
 
-export const BrandLogo: React.FC<BrandLogoProps> = ({ variant = 'dark', compact = false, className }) => {
+export const BrandLogo: React.FC<BrandLogoProps> = ({
+  variant = 'dark',
+  compact = false,
+  className,
+}) => {
   const isLight = variant === 'light';
+  const bracketColor = isLight ? '#FFFFFF' : '#0B1B35';
+  const pencilBodyColor = isLight ? '#FFFFFF' : '#0B1B35';
+  const pencilAccentColor = isLight ? '#60A5FA' : '#2563EB';
 
   return (
-    <div className={cn('inline-flex items-center gap-3 select-none', className)}>
+    <div className={cn('inline-flex items-center gap-2.5 select-none', className)}>
       <svg
-        width="36"
-        height="36"
-        viewBox="0 0 48 48"
+        width="38"
+        height="32"
+        viewBox="0 0 48 40"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
         aria-hidden="true"
         className="shrink-0"
       >
-        <rect
-          width="48"
-          height="48"
-          rx="4"
-          fill={isLight ? '#FFFFFF' : '#0B1B35'}
+        <path
+          d="M14 10L4 20L14 30"
+          stroke={bracketColor}
+          strokeWidth="4.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
         <path
-          d="M13 13V35H25"
-          stroke={isLight ? '#0B1B35' : '#FFFFFF'}
-          strokeWidth="3.2"
-          strokeLinecap="square"
+          d="M34 10L44 20L34 30"
+          stroke={bracketColor}
+          strokeWidth="4.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
         />
-        <path
-          d="M35 16.5C35 14.567 33.433 13 31.5 13H26.5C24.567 13 23 14.567 23 16.5C23 18.433 24.567 20 26.5 20H31.5C33.433 20 35 21.567 35 23.5V26.5C35 28.433 33.433 30 31.5 30H23"
-          stroke={isLight ? '#1D4ED8' : '#60A5FA'}
-          strokeWidth="2.8"
-          strokeLinecap="square"
-        />
-        <rect x="30" y="32" width="5" height="3" fill={isLight ? '#0B1B35' : '#FFFFFF'} />
+        <g transform="translate(24 20) rotate(26)">
+          <rect x="-2.8" y="-12.5" width="5.6" height="3" rx="1" fill={pencilAccentColor} />
+          <rect x="-2.8" y="-8.2" width="5.6" height="14.5" rx="0.5" fill={pencilBodyColor} />
+          <polygon points="-2.8,7.4 2.8,7.4 0,13" fill={pencilAccentColor} />
+        </g>
       </svg>
 
       <div className="flex flex-col leading-tight">
         <span
           className={cn(
-            'font-display text-base font-bold tracking-tight',
-            isLight ? 'text-white' : 'text-navy-900'
+            'font-display text-base font-extrabold tracking-tight',
+            isLight ? 'text-white' : 'text-[#0B1B35]'
           )}
         >
-          {siteConfig.companyName}
+          Lin &amp; S Corporation
         </span>
         {!compact && (
           <span
             className={cn(
-              'text-[11px] font-medium uppercase tracking-[0.14em]',
+              'text-[10px] font-semibold uppercase tracking-[0.16em]',
               isLight ? 'text-slate-300' : 'text-slate-500'
             )}
           >
-            Corporate Advisory & Services
+            Technical Support &amp; Infrastructure
           </span>
         )}
       </div>

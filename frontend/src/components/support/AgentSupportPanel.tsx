@@ -15,18 +15,16 @@ import { Button } from '@/components/ui/Button';
 
 import {
   useAgentWebRTC,
+  type StaffSocketRole,
 } from '@/hooks/useAgentWebRTC';
 
 interface AgentSupportPanelProps {
-
   sessionId: string;
-
   employeeToken: string;
-
   customerNumber: number;
-
   mode: string;
-
+  portalRole?: StaffSocketRole;
+  assignedAgentName?: string | null;
 }
 
 export const AgentSupportPanel: React.FC<
@@ -36,14 +34,13 @@ export const AgentSupportPanel: React.FC<
   employeeToken,
   customerNumber,
   mode,
+  portalRole = 'AGENT',
+  assignedAgentName,
 }) => {
-
   const rtc = useAgentWebRTC({
-
     sessionId,
-
     employeeToken,
-
+    portalRole,
   });
 
   const screenAllowed =
@@ -67,19 +64,22 @@ export const AgentSupportPanel: React.FC<
         </div>
 
         <div>
-
           <h2 className="font-display text-lg font-bold text-navy-900">
-
-            Live Customer Assistance
-
+            {portalRole === 'SUPER_TECHNICIAN'
+              ? 'Super Technician Multi-Party Call'
+              : 'Live Customer Assistance'}
           </h2>
-
           <p className="text-sm text-slate-500">
-
             Customer #{customerNumber}
-
+            {portalRole === 'SUPER_TECHNICIAN' && assignedAgentName
+              ? ` • Assigned Employee: ${assignedAgentName}`
+              : ''}
+            {rtc.otherStaffAvailable
+              ? portalRole === 'SUPER_TECHNICIAN'
+                ? ' • Employee Connected'
+                : ' • Super Technician Connected'
+              : ''}
           </p>
-
         </div>
 
       </div>

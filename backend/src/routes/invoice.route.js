@@ -31,7 +31,7 @@ router.get(
 
 router.use(
     authenticate,
-    authorize("AGENT")
+    authorize("AGENT", "SUPER_TECHNICIAN", "ADMIN")
 );
 
 // ==================== CREATE INVOICE ====================

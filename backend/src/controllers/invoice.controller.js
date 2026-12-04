@@ -33,12 +33,20 @@ export const createInvoice = asyncHandler(
         const invoice = await prisma.$transaction(
             async (tx) => {
 
+                const sessionWhere =
+                    req.user.role === "ADMIN"
+                        ? { id: supportSessionId, status: "ACTIVE" }
+                        : {
+                              id: supportSessionId,
+                              status: "ACTIVE",
+                              OR: [
+                                  { agentId: req.user.id },
+                                  { superTechnicianId: req.user.id },
+                              ],
+                          };
+
                 const locked = await tx.supportSession.updateMany({
-                    where: {
-                        id: supportSessionId,
-                        agentId: req.user.id,
-                        status: "ACTIVE"
-                    },
+                    where: sessionWhere,
                     data: {
                         updatedAt: new Date()
                     }
@@ -146,14 +154,21 @@ export const createInvoice = asyncHandler(
 export const getInvoiceById = asyncHandler(
     async (req, res) => {
 
+        const invoiceAccessFilter =
+            req.user.role === "ADMIN"
+                ? undefined
+                : {
+                      OR: [
+                          { agentId: req.user.id },
+                          { superTechnicianId: req.user.id },
+                      ],
+                  };
+
         const invoice = await prisma.invoice.findFirst({
 
             where: {
                 id: req.params.id,
-
-                supportSession: {
-                    agentId: req.user.id
-                }
+                ...(invoiceAccessFilter ? { supportSession: invoiceAccessFilter } : {}),
             },
 
             include: {
@@ -213,14 +228,21 @@ export const getInvoiceById = asyncHandler(
 export const publishInvoice = asyncHandler(
     async (req, res) => {
 
+        const publishAccessFilter =
+            req.user.role === "ADMIN"
+                ? undefined
+                : {
+                      OR: [
+                          { agentId: req.user.id },
+                          { superTechnicianId: req.user.id },
+                      ],
+                  };
+
         const invoice = await prisma.invoice.findFirst({
 
             where: {
                 id: req.params.id,
-
-                supportSession: {
-                    agentId: req.user.id
-                }
+                ...(publishAccessFilter ? { supportSession: publishAccessFilter } : {}),
             }
 
         });
@@ -256,10 +278,7 @@ export const publishInvoice = asyncHandler(
             where: {
                 id: invoice.id,
                 status: "DRAFT",
-
-                supportSession: {
-                    agentId: req.user.id
-                }
+                ...(publishAccessFilter ? { supportSession: publishAccessFilter } : {}),
             },
 
             data: {

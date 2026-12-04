@@ -77,9 +77,8 @@ export const LiveSupportPanel: React.FC<
           </h2>
 
           <p className="text-xs text-slate-500">
-
             Assigned employee: {agentName}
-
+            {rtc.superTechPresent ? ' • Super Technician Connected' : ''}
           </p>
 
         </div>

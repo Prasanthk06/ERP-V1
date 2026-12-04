@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, Lock, Search } from 'lucide-react';
+import { ExternalLink, Eye, Lock, Search } from 'lucide-react';
 import { adminService } from '@/services/admin.service';
 import { TableSkeleton } from '@/components/common/SkeletonLoader';
 import { EmptyState, ErrorState } from '@/components/common/StateFeedback';
@@ -179,6 +180,22 @@ export const AdminPaymentsPage: React.FC = () => {
                 <strong>Gateway Note:</strong> {selectedTx.failureReason}
               </div>
             )}
+
+            <div className="flex items-center justify-between border border-slate-200 bg-slate-50 p-4">
+              <div>
+                <p className="font-semibold text-navy-900">Formal Payment Receipt</p>
+                <p className="text-slate-600">
+                  Open printable invoice &amp; settlement status sheet for {selectedTx.orderNumber}.
+                </p>
+              </div>
+              <Link
+                to={`/payment/status?orderId=${encodeURIComponent(selectedTx.orderId)}`}
+                className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300 bg-white px-3 py-1.5 font-semibold text-navy-900 hover:border-navy-900"
+              >
+                View Receipt
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </Link>
+            </div>
 
             <div className="border border-slate-200 p-4 space-y-2">
               <div className="flex items-center gap-2 font-semibold text-navy-900">

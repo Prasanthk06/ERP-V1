@@ -1,11 +1,11 @@
 export const HERO_CONFIG = {
   brand: {
-    name: 'Lin and S Corporation',
+    name: 'Lin & S Corporation',
     year: '© 2026',
-    eyebrow: 'DISRUPTIVE. DIGITAL. DIFFERENT.',
+    eyebrow: 'DIRECT TECHNICAL SUPPORT • DIAGNOSIS-FIRST BILLING',
     infoLines: [
-      'Innovative Technology. Professional Services.',
-      'Digital Transformation. Business Solutions.',
+      'Live engineer troubleshooting for enterprise printers, servers, and office Wi-Fi networks.',
+      'Connect via voice, screen sharing, or authorized remote assistance with zero upfront payment.',
     ],
   },
   headline: {

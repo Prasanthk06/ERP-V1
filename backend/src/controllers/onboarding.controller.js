@@ -6,6 +6,7 @@ import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 import { questions } from "../config/questions.js";
+import { autoAssignRoundRobin } from "../services/dispatch.service.js";
 
 // ==================== GET QUESTIONS ====================
 
@@ -158,26 +159,31 @@ export const selectSupportMode = asyncHandler(
         });
 
         if (updated.count === 0) {
-
             throw new ApiError(
                 409,
                 "Support mode cannot be changed"
             );
-
         }
 
+        // Automatically assign an available technician via fair round-robin when capacity allows.
+        let dispatchResult = { assigned: false, session: null };
+        try {
+            dispatchResult = await autoAssignRoundRobin(req.guestSession.id);
+        } catch {
+            // Leave session PENDING in the queue if no technician is free.
+        }
+
+        const assignedSession = dispatchResult.session;
+
         res.status(200).json({
-
             success: true,
-
             message: "Support mode selected successfully",
-
             data: {
                 sessionId: req.guestSession.id,
                 mode,
-                status: "PENDING"
+                status: assignedSession?.status ?? "PENDING",
+                agent: assignedSession?.agent ?? null,
             }
-
         });
 
     }
@@ -217,7 +223,16 @@ export const getGuestSession = asyncHandler(
                         id: true,
                         name: true
                     }
-                }
+                },
+
+                superTechnician: {
+                    select: {
+                        id: true,
+                        name: true
+                    }
+                },
+
+                escalatedAt: true
 
             }
 

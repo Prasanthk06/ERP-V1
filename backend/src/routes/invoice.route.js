@@ -1,4 +1,6 @@
+
 import express from "express";
+import rateLimit from "express-rate-limit";
 
 import {
     createInvoice,
@@ -6,6 +8,11 @@ import {
     publishInvoice,
     getPublicInvoice
 } from "../controllers/invoice.controller.js";
+
+import {
+    createInvoicePayment,
+    captureInvoicePayment
+} from "../controllers/invoice-payment.controller.js";
 
 import {
     authenticate,
@@ -20,11 +27,44 @@ import {
 
 const router = express.Router();
 
+// ==================== PAYMENT RATE LIMIT ====================
+
+const paymentLimiter = rateLimit({
+
+    windowMs: 60 * 1000,
+
+    limit: 15,
+
+    standardHeaders: true,
+
+    legacyHeaders: false,
+
+    message: {
+        success: false,
+        message: "Too many payment requests. Please retry later."
+    }
+
+});
+
 // ==================== CUSTOMER PUBLIC INVOICE ====================
 
 router.get(
     "/public/:token",
     getPublicInvoice
+);
+
+// ==================== PAYPAL CHECKOUT ====================
+
+router.post(
+    "/public/:token/paypal/create",
+    paymentLimiter,
+    createInvoicePayment
+);
+
+router.post(
+    "/public/:token/paypal/capture",
+    paymentLimiter,
+    captureInvoicePayment
 );
 
 // ==================== EMPLOYEE AUTHENTICATION ====================

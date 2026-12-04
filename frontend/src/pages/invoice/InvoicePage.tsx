@@ -1,5 +1,9 @@
 
-import React, { useEffect, useState } from 'react';
+import React, {
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 
 import { useParams } from 'react-router-dom';
 
@@ -7,6 +11,10 @@ import {
   Receipt,
   CreditCard,
   Printer,
+  Loader2,
+  CheckCircle2,
+  AlertCircle,
+  RefreshCw,
 } from 'lucide-react';
 
 import { BrandLogo } from '@/components/common/BrandLogo';
@@ -17,7 +25,78 @@ import {
 
 import type {
   PublicInvoice,
+  PayPalCaptureResult,
 } from '@/services/invoice.service';
+
+// ==================== PAYMENT HELPERS ====================
+
+type PaymentUiState =
+  | 'idle'
+  | 'creating'
+  | 'verifying'
+  | 'pending'
+  | 'cancelled'
+  | 'failed'
+  | 'completed';
+
+function getErrorMessage(error: unknown): string {
+
+  if (typeof error === 'object' && error !== null) {
+
+    const apiError = error as {
+      response?: {
+        data?: {
+          message?: string;
+        };
+      };
+      message?: string;
+    };
+
+    return (
+      apiError.response?.data?.message ||
+      apiError.message ||
+      'Unable to process payment.'
+    );
+
+  }
+
+  return 'Unable to process payment. Please retry.';
+
+}
+
+function getSafePayPalUrl(value: string | null) {
+
+  if (!value) return null;
+
+  try {
+
+    const url = new URL(value);
+
+    const allowedHosts = [
+      'sandbox.paypal.com',
+      'www.sandbox.paypal.com',
+    ];
+
+    if (
+      url.protocol !== 'https:' ||
+      !allowedHosts.includes(url.hostname) ||
+      url.username ||
+      url.password
+    ) {
+      return null;
+    }
+
+    return url.toString();
+
+  } catch {
+
+    return null;
+
+  }
+
+}
+
+// ==================== COMPONENT ====================
 
 export const InvoicePage: React.FC = () => {
 
@@ -31,31 +110,202 @@ export const InvoicePage: React.FC = () => {
   const [error, setError] =
     useState<string | null>(null);
 
-  // ==================== FETCH INVOICE ====================
+  const [paymentError, setPaymentError] =
+    useState<string | null>(null);
+
+  const [paymentState, setPaymentState] =
+    useState<PaymentUiState>('idle');
+
+  const [paymentBusy, setPaymentBusy] =
+    useState(false);
+
+  const busyRef = useRef(false);
+
+  // Prevent duplicate automatic capture calls,
+  // including React Strict Mode effect re-runs.
+
+  const captureRequestRef = useRef<{
+    token: string;
+    promise: Promise<PayPalCaptureResult>;
+  } | null>(null);
+
+  // ==================== LOAD INVOICE ====================
 
   useEffect(() => {
 
     let cancelled = false;
 
     setLoading(true);
-
     setInvoice(null);
-
     setError(null);
+    setPaymentError(null);
+    setPaymentState('idle');
+    setPaymentBusy(false);
+
+    busyRef.current = false;
 
     async function loadInvoice() {
 
       try {
 
         if (!token) {
+
           throw new Error('Invalid invoice link.');
+
         }
 
         const result =
           await invoiceService.getPublic(token);
 
-        if (!cancelled) {
-          setInvoice(result);
+        if (cancelled) return;
+
+        setInvoice(result);
+
+        // The backend determines whether payment succeeded.
+
+        if (result.status === 'PAID') {
+
+          setPaymentState('completed');
+
+          return;
+
+        }
+
+        const params = new URLSearchParams(
+          window.location.search
+        );
+
+        const paymentResult =
+          params.get('payment');
+
+        // ==================== CANCELLED ====================
+
+        if (paymentResult === 'cancelled') {
+
+          setPaymentState('cancelled');
+
+          return;
+
+        }
+
+        // ==================== AUTO CAPTURE ====================
+
+        if (
+          paymentResult === 'approved' &&
+          result.status === 'PROCESSING' &&
+          result.paymentAvailable
+        ) {
+
+          setPaymentState('verifying');
+
+          setPaymentBusy(true);
+
+          busyRef.current = true;
+
+          try {
+
+            if (
+              !captureRequestRef.current ||
+              captureRequestRef.current.token !== token
+            ) {
+
+              captureRequestRef.current = {
+
+                token,
+
+                promise:
+                  invoiceService.capturePayPalPayment(
+                    token
+                  ),
+
+              };
+
+            }
+
+            const capture =
+              await captureRequestRef.current.promise;
+
+            const refreshed =
+              await invoiceService.getPublic(token);
+
+            if (cancelled) return;
+
+            setInvoice(refreshed);
+
+            if (refreshed.status === 'PAID') {
+
+              setPaymentState('completed');
+
+            } else if (
+              capture.invoiceStatus === 'PROCESSING'
+            ) {
+
+              setPaymentState('pending');
+
+            } else {
+
+              setPaymentState('failed');
+
+              setPaymentError(
+                'Payment could not be confirmed. Please verify again.'
+              );
+
+            }
+
+          } catch (err) {
+
+            if (cancelled) return;
+
+            setPaymentState('failed');
+
+            setPaymentError(getErrorMessage(err));
+
+            // A failed HTTP response does not prove
+            // that the transaction was not captured.
+
+            try {
+
+              const refreshed =
+                await invoiceService.getPublic(token);
+
+              if (!cancelled) {
+
+                setInvoice(refreshed);
+
+                if (refreshed.status === 'PAID') {
+
+                  setPaymentState('completed');
+
+                  setPaymentError(null);
+
+                }
+
+              }
+
+            } catch {
+
+              // Keep the existing invoice visible.
+
+            }
+
+          } finally {
+
+            if (!cancelled) {
+
+              setPaymentBusy(false);
+
+              busyRef.current = false;
+
+            }
+
+          }
+
+        } else if (
+          result.status === 'PROCESSING'
+        ) {
+
+          setPaymentState('pending');
+
         }
 
       } catch {
@@ -71,7 +321,9 @@ export const InvoicePage: React.FC = () => {
       } finally {
 
         if (!cancelled) {
+
           setLoading(false);
+
         }
 
       }
@@ -86,15 +338,260 @@ export const InvoicePage: React.FC = () => {
 
   }, [token]);
 
+  // ==================== START OR RESUME PAYPAL ====================
+
+  async function startPayPalPayment() {
+
+    if (
+      !token ||
+      !invoice ||
+      busyRef.current ||
+      !invoice.paymentAvailable ||
+      invoice.status === 'PAID'
+    ) {
+      return;
+    }
+
+    busyRef.current = true;
+
+    setPaymentBusy(true);
+
+    setPaymentError(null);
+
+    setPaymentState('creating');
+
+    try {
+
+      const checkout =
+        await invoiceService.createPayPalCheckout(
+          token
+        );
+
+      // Existing approved order:
+      // verify and capture instead of creating
+      // a second transaction.
+
+      if (checkout.requiresCapture) {
+
+        setPaymentState('verifying');
+
+        const capture =
+          await invoiceService.capturePayPalPayment(
+            token
+          );
+
+        const refreshed =
+          await invoiceService.getPublic(token);
+
+        setInvoice(refreshed);
+
+        if (refreshed.status === 'PAID') {
+
+          setPaymentState('completed');
+
+        } else if (
+          capture.invoiceStatus === 'PROCESSING'
+        ) {
+
+          setPaymentState('pending');
+
+        } else {
+
+          setPaymentState('failed');
+
+          setPaymentError(
+            'Unable to confirm payment status.'
+          );
+
+        }
+
+        return;
+
+      }
+
+      const safeUrl = getSafePayPalUrl(
+        checkout.approvalUrl
+      );
+
+      if (!safeUrl) {
+
+        throw new Error(
+          'A valid PayPal Sandbox checkout URL was not returned.'
+        );
+
+      }
+
+      // Avoid sending the private invoice URL
+      // as the browser referrer.
+
+      const link = document.createElement('a');
+
+      link.href = safeUrl;
+
+      link.rel = 'noreferrer noopener';
+
+      link.referrerPolicy = 'no-referrer';
+
+      link.click();
+
+    } catch (err) {
+
+      setPaymentState('failed');
+
+      setPaymentError(getErrorMessage(err));
+
+      // Refresh backend status before allowing
+      // the next payment attempt.
+
+      try {
+
+        const refreshed =
+          await invoiceService.getPublic(token);
+
+        setInvoice(refreshed);
+
+        if (refreshed.status === 'PAID') {
+
+          setPaymentState('completed');
+
+          setPaymentError(null);
+
+        }
+
+      } catch {
+
+        // Preserve the original invoice and error.
+
+      }
+
+    } finally {
+
+      busyRef.current = false;
+
+      setPaymentBusy(false);
+
+    }
+
+  }
+
+  // ==================== VERIFY EXISTING PAYMENT ====================
+
+  async function verifyPayment() {
+
+    if (
+      !token ||
+      !invoice ||
+      invoice.status !== 'PROCESSING' ||
+      !invoice.paymentAvailable ||
+      busyRef.current
+    ) {
+      return;
+    }
+
+    busyRef.current = true;
+
+    setPaymentBusy(true);
+
+    setPaymentState('verifying');
+
+    setPaymentError(null);
+
+    try {
+
+      const capture =
+        await invoiceService.capturePayPalPayment(
+          token
+        );
+
+      const refreshed =
+        await invoiceService.getPublic(token);
+
+      setInvoice(refreshed);
+
+      if (refreshed.status === 'PAID') {
+
+        setPaymentState('completed');
+
+      } else if (
+        capture.invoiceStatus === 'PROCESSING'
+      ) {
+
+        setPaymentState('pending');
+
+      } else {
+
+        setPaymentState('failed');
+
+        setPaymentError(
+          'Payment has not been confirmed.'
+        );
+
+      }
+
+    } catch (err) {
+
+      setPaymentState('failed');
+
+      setPaymentError(getErrorMessage(err));
+
+      try {
+
+        const refreshed =
+          await invoiceService.getPublic(token);
+
+        setInvoice(refreshed);
+
+        if (refreshed.status === 'PAID') {
+
+          setPaymentState('completed');
+
+          setPaymentError(null);
+
+        }
+
+      } catch {
+
+        // Existing invoice remains visible.
+
+      }
+
+    } finally {
+
+      busyRef.current = false;
+
+      setPaymentBusy(false);
+
+    }
+
+  }
+
   // ==================== LOADING ====================
 
   if (loading) {
 
     return (
 
-      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-slate-50">
 
-        Loading your invoice...
+        <Loader2 className="h-8 w-8 animate-spin text-navy-900" />
+
+        <p className="font-semibold text-navy-900">
+
+          {paymentState === 'verifying'
+            ? 'Verifying your PayPal payment...'
+            : 'Loading your invoice...'}
+
+        </p>
+
+        {paymentState === 'verifying' && (
+
+          <p className="text-sm text-slate-500">
+
+            Please do not close this page.
+
+          </p>
+
+        )}
 
       </div>
 
@@ -110,9 +607,27 @@ export const InvoicePage: React.FC = () => {
 
       <div className="flex min-h-screen items-center justify-center bg-slate-50 p-6">
 
-        <div className="border border-red-200 bg-white p-8 text-red-700">
+        <div className="space-y-4 border border-red-200 bg-white p-8 text-red-700">
 
-          {error ?? 'Invoice not found.'}
+          <p>
+
+            {error ?? 'Invoice not found.'}
+
+          </p>
+
+          <button
+
+            type="button"
+
+            onClick={() => window.location.reload()}
+
+            className="border border-slate-300 px-4 py-2 text-sm"
+
+          >
+
+            Retry
+
+          </button>
 
         </div>
 
@@ -122,57 +637,39 @@ export const InvoicePage: React.FC = () => {
 
   }
 
+  // ==================== MONEY FORMAT ====================
+
   function money(amount: string | number) {
 
-    return new Intl.NumberFormat('en-US', {
+    return new Intl.NumberFormat(
 
-      style: 'currency',
+      invoice!.currency === 'CAD'
+        ? 'en-CA'
+        : 'en-US',
 
-      currency: invoice!.currency,
-
-    }).format(Number(amount));
-
-  }
-
-  // ==================== PAYMENT URL VALIDATION ====================
-
-  let safePaymentUrl: string | null = null;
-
-  if (
-    invoice.status === 'SENT' &&
-    invoice.paymentAvailable &&
-    invoice.paymentUrl
-  ) {
-
-    try {
-
-      const url = new URL(invoice.paymentUrl);
-
-      const trustedHost = [
-        'paypal.com',
-        'www.paypal.com',
-        'sandbox.paypal.com',
-        'www.sandbox.paypal.com',
-      ].includes(url.hostname);
-
-      if (
-        url.protocol === 'https:' &&
-        trustedHost &&
-        !url.username &&
-        !url.password
-      ) {
-
-        safePaymentUrl = url.toString();
-
+      {
+        style: 'currency',
+        currency: invoice!.currency,
       }
 
-    } catch {
-
-      safePaymentUrl = null;
-
-    }
+    ).format(Number(amount));
 
   }
+
+  const isPaid = invoice.status === 'PAID';
+
+  const canPay =
+    invoice.paymentAvailable &&
+    ['SENT', 'PROCESSING'].includes(
+      invoice.status
+    );
+
+  const billingCountry =
+    invoice.billingCountry === 'US'
+      ? 'United States'
+      : invoice.billingCountry === 'CA'
+        ? 'Canada'
+        : 'Not recorded';
 
   // ==================== INTERFACE ====================
 
@@ -212,11 +709,19 @@ export const InvoicePage: React.FC = () => {
 
             </p>
 
-            <p className="mt-2 text-sm font-semibold text-navy-900">
+            <p className={`mt-2 text-sm font-semibold ${
+              isPaid
+                ? 'text-emerald-700'
+                : 'text-navy-900'
+            }`}>
 
-              {invoice.status === 'SENT'
-                ? 'Awaiting Payment'
-                : invoice.status}
+              {isPaid
+                ? 'PAID'
+                : invoice.status === 'SENT'
+                  ? 'Awaiting Payment'
+                  : invoice.status === 'PROCESSING'
+                    ? 'Payment Processing'
+                    : invoice.status}
 
             </p>
 
@@ -250,6 +755,12 @@ export const InvoicePage: React.FC = () => {
 
             </p>
 
+            <p className="mt-1 text-sm text-slate-600">
+
+              Billing Country: {billingCountry}
+
+            </p>
+
           </div>
 
           <div className="sm:text-right">
@@ -274,11 +785,25 @@ export const InvoicePage: React.FC = () => {
 
             </p>
 
+            {isPaid && invoice.paidAt && (
+
+              <p className="mt-1 text-sm text-emerald-700">
+
+                Paid on:{' '}
+
+                {new Date(
+                  invoice.paidAt
+                ).toLocaleDateString('en-GB')}
+
+              </p>
+
+            )}
+
           </div>
 
         </div>
 
-        {/* DIAGNOSIS */}
+        {/* TECHNICAL DIAGNOSIS */}
 
         <section className="mt-6 bg-slate-50 p-4">
 
@@ -323,8 +848,11 @@ export const InvoicePage: React.FC = () => {
               {invoice.items.map((item, index) => (
 
                 <tr
+
                   key={index}
+
                   className="border-b border-slate-200"
+
                 >
 
                   <td className="p-3">
@@ -391,15 +919,23 @@ export const InvoicePage: React.FC = () => {
 
           <div className="flex items-center justify-between border-t-2 border-navy-900 pt-4 text-xl font-bold text-navy-900">
 
-            <span>Total</span>
+            <span>
 
-            <span>{money(invoice.totalAmount)}</span>
+              {isPaid ? 'Total Paid' : 'Total Payable'}
+
+            </span>
+
+            <span>
+
+              {money(invoice.totalAmount)}
+
+            </span>
 
           </div>
 
         </div>
 
-        {/* NOTES */}
+        {/* ADDITIONAL NOTES */}
 
         {invoice.notes && (
 
@@ -421,55 +957,189 @@ export const InvoicePage: React.FC = () => {
 
         )}
 
-        {/* PAYMENT */}
+        {/* PAYMENT SECTION */}
 
-        <div className="mt-8 space-y-3 print:hidden">
+        <div className="mt-8 space-y-3">
 
-          {invoice.status === 'PAID' ? (
+          {/* SUCCESS */}
 
-            <div className="bg-emerald-50 p-4 text-center font-semibold text-emerald-700">
+          {isPaid ? (
 
-              Payment Completed
+            <div className="space-y-2 border border-emerald-200 bg-emerald-50 p-5 text-center text-emerald-700">
+
+              <CheckCircle2 className="mx-auto h-8 w-8" />
+
+              <p className="text-lg font-bold">
+
+                Payment Completed
+
+              </p>
+
+              <p className="text-sm">
+
+                Your payment has been verified successfully.
+
+              </p>
 
             </div>
 
-          ) : safePaymentUrl ? (
-
-            <a
-
-              href={safePaymentUrl}
-
-              rel="noreferrer"
-
-              className="flex w-full items-center justify-center gap-2 bg-navy-900 p-4 font-semibold text-white"
-
-            >
-
-              <CreditCard className="h-5 w-5" />
-
-              Pay {money(invoice.totalAmount)} Securely
-
-            </a>
-
           ) : (
 
-            <button
+            <div className="space-y-3 print:hidden">
 
-              type="button"
+              {/* CANCELLED */}
 
-              disabled
+              {paymentState === 'cancelled' && (
 
-              className="flex w-full cursor-not-allowed items-center justify-center gap-2 bg-slate-300 p-4 font-semibold text-slate-600"
+                <div className="border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
 
-            >
+                  Checkout was cancelled.
 
-              <CreditCard className="h-5 w-5" />
+                  You can resume the existing payment
+                  when you are ready.
 
-              Online Payment Unavailable
+                </div>
 
-            </button>
+              )}
+
+              {/* PENDING */}
+
+              {paymentState === 'pending' && (
+
+                <div className="border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">
+
+                  Payment has not been confirmed yet.
+
+                  Resume checkout or verify the existing
+                  transaction.
+
+                </div>
+
+              )}
+
+              {/* PAYMENT ERROR */}
+
+              {paymentError && (
+
+                <div
+
+                  role="alert"
+
+                  className="flex items-start gap-2 border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+
+                >
+
+                  <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+
+                  <div>
+
+                    <p className="font-semibold">
+
+                      Payment could not be confirmed
+
+                    </p>
+
+                    <p className="mt-1">
+
+                      {paymentError}
+
+                    </p>
+
+                  </div>
+
+                </div>
+
+              )}
+
+              {/* PAYPAL BUTTON */}
+
+              {canPay ? (
+
+                <>
+
+                  <button
+
+                    type="button"
+
+                    disabled={paymentBusy}
+
+                    onClick={startPayPalPayment}
+
+                    className="flex w-full items-center justify-center gap-3 rounded-md bg-[#FFC439] p-4 font-bold text-[#003087] transition hover:bg-[#F2BA36] disabled:cursor-not-allowed disabled:opacity-60"
+
+                  >
+
+                    {paymentBusy ? (
+
+                      <Loader2 className="h-5 w-5 animate-spin" />
+
+                    ) : (
+
+                      <CreditCard className="h-5 w-5" />
+
+                    )}
+
+                    {paymentState === 'creating'
+                      ? 'Opening PayPal...'
+                      : paymentState === 'verifying'
+                        ? 'Verifying Payment...'
+                        : invoice.status === 'PROCESSING'
+                          ? 'Resume PayPal Payment'
+                          : `Pay ${money(invoice.totalAmount)} with PayPal`}
+
+                  </button>
+
+                  {invoice.status === 'PROCESSING' && (
+
+                    <button
+
+                      type="button"
+
+                      disabled={paymentBusy}
+
+                      onClick={verifyPayment}
+
+                      className="flex w-full items-center justify-center gap-2 border border-slate-300 p-3 text-sm disabled:opacity-50"
+
+                    >
+
+                      <RefreshCw className={`h-4 w-4 ${
+                        paymentBusy
+                          ? 'animate-spin'
+                          : ''
+                      }`} />
+
+                      Verify Payment Status
+
+                    </button>
+
+                  )}
+
+                  <p className="text-center text-xs text-slate-500">
+
+                    Secure checkout through PayPal.
+
+                    Currently operating in Sandbox test mode.
+
+                  </p>
+
+                </>
+
+              ) : (
+
+                <div className="bg-slate-100 p-4 text-center text-sm font-semibold text-slate-600">
+
+                  Online Payment Unavailable
+
+                </div>
+
+              )}
+
+            </div>
 
           )}
+
+          {/* PRINT */}
 
           <button
 
@@ -477,7 +1147,7 @@ export const InvoicePage: React.FC = () => {
 
             onClick={() => window.print()}
 
-            className="flex w-full items-center justify-center gap-2 border border-slate-300 p-3 text-sm"
+            className="flex w-full items-center justify-center gap-2 border border-slate-300 p-3 text-sm print:hidden"
 
           >
 

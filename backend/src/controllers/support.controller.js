@@ -266,34 +266,148 @@ export const updateDiagnosis = asyncHandler(
 
 // ==================== CLOSE SESSION ====================
 
+// ==================== CLOSE SESSION ====================
+
 export const closeSession = asyncHandler(
     async (req, res) => {
 
-        const updated = await prisma.supportSession.updateMany({
+        const session = await prisma.$transaction(
+            async (tx) => {
 
-            where: {
-                id: req.params.id,
-                agentId: req.user.id,
-                status: "ACTIVE"
+                // Verify session ownership and active status
+
+                const existingSession =
+                    await tx.supportSession.findFirst({
+
+                        where: {
+                            id: req.params.id,
+                            agentId: req.user.id,
+                            status: "ACTIVE"
+                        },
+
+                        select: {
+                            id: true,
+                            diagnosis: true,
+
+                            invoices: {
+                                select: {
+                                    id: true,
+                                    invoiceNumber: true,
+                                    status: true,
+                                    paidAt: true
+                                }
+                            }
+                        }
+
+                    });
+
+                if (!existingSession) {
+                    throw new ApiError(
+                        409,
+                        "Active support session not found"
+                    );
+                }
+
+                // Ensure diagnosis is recorded
+
+                if (!existingSession.diagnosis?.trim()) {
+                    throw new ApiError(
+                        400,
+                        "Record the technical diagnosis before closing the session"
+                    );
+                }
+
+                // Exclude cancelled invoices
+
+                const validInvoices =
+                    existingSession.invoices.filter(
+                        invoice => invoice.status !== "CANCELLED"
+                    );
+
+                // Ensure an invoice has been generated
+
+                if (validInvoices.length === 0) {
+                    throw new ApiError(
+                        400,
+                        "Generate an invoice before closing the session"
+                    );
+                }
+
+                // Ensure all valid invoices are paid
+
+                const allInvoicesPaid = validInvoices.every(
+                    invoice =>
+                        invoice.status === "PAID" &&
+                        invoice.paidAt !== null
+                );
+
+                if (!allInvoicesPaid) {
+                    throw new ApiError(
+                        409,
+                        "Payment must be completed before closing the session"
+                    );
+                }
+
+                // Close the support session
+
+                const updated =
+                    await tx.supportSession.updateMany({
+
+                        where: {
+                            id: req.params.id,
+                            agentId: req.user.id,
+                            status: "ACTIVE"
+                        },
+
+                        data: {
+                            status: "CLOSED",
+                            closedAt: new Date()
+                        }
+
+                    });
+
+                if (updated.count === 0) {
+                    throw new ApiError(
+                        409,
+                        "Support session cannot be closed"
+                    );
+                }
+
+                // Return updated session details
+
+                return tx.supportSession.findUnique({
+
+                    where: {
+                        id: req.params.id
+                    },
+
+                    select: {
+                        id: true,
+                        status: true,
+                        category: true,
+                        diagnosis: true,
+                        assignedAt: true,
+                        closedAt: true,
+
+                        customer: {
+                            select: customerSelect
+                        }
+                    }
+
+                });
+
             },
 
-            data: {
-                status: "CLOSED",
-                closedAt: new Date()
+            {
+                isolationLevel: "Serializable"
             }
 
-        });
-
-        if (updated.count === 0) {
-            throw new ApiError(
-                409,
-                "Support session cannot be closed"
-            );
-        }
+        );
 
         res.status(200).json({
             success: true,
-            message: "Support session closed successfully"
+            message: "Support session completed successfully",
+            data: session
         });
 
     }

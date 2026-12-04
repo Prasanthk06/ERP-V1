@@ -70,6 +70,11 @@ enum InvoiceStatus {
   REFUNDED
 }
 
+enum BillingCountry {
+  US
+  CA
+}
+
 // ==================== USERS ====================
 
 model User {
@@ -297,7 +302,8 @@ model Invoice {
   supportSessionId String
   status           InvoiceStatus @default(DRAFT)
 
-  currency String @default("USD")
+  currency       String          @default("USD")
+  billingCountry BillingCountry?
 
   subtotal    Decimal @db.Decimal(12, 2)
   taxAmount   Decimal @default(0) @db.Decimal(12, 2)
@@ -315,7 +321,8 @@ model Invoice {
 
   supportSession SupportSession @relation(fields: [supportSessionId], references: [id])
 
-  items InvoiceItem[]
+  items    InvoiceItem[]
+  payments InvoicePayment[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -340,4 +347,40 @@ model InvoiceItem {
   createdAt DateTime @default(now())
 
   @@index([invoiceId])
+}
+
+// ==================== INVOICE PAYMENTS ====================
+
+model InvoicePayment {
+  id        String @id @default(uuid())
+  invoiceId String
+
+  provider String @default("PAYPAL")
+
+  paypalOrderId String? @unique
+  captureId     String? @unique
+
+  createRequestId  String @unique @default(uuid())
+  captureRequestId String @unique @default(uuid())
+
+  approvalUrl String?
+
+  amount   Decimal @db.Decimal(12, 2)
+  currency String
+
+  billingCountry BillingCountry
+  payerCountry   String?
+
+  status PaymentStatus @default(CREATED)
+
+  failureReason String?
+
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  invoice Invoice @relation(fields: [invoiceId], references: [id])
+
+  @@index([invoiceId])
+  @@index([status])
 }

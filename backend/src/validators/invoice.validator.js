@@ -1,10 +1,10 @@
+
 import { z } from "zod";
 
-const moneySchema = z.string()
-    .regex(
-        /^\d{1,10}(\.\d{1,2})?$/,
-        "Invalid monetary amount"
-    );
+const moneySchema = z.string().regex(
+    /^\d{1,10}(\.\d{1,2})?$/,
+    "Invalid monetary amount"
+);
 
 // ==================== INVOICE ITEM ====================
 
@@ -33,11 +33,9 @@ export const createInvoiceSchema = z.object({
 
     supportSessionId: z.string().uuid(),
 
-    currency: z.enum([
-        "USD",
-        "EUR",
-        "GBP"
-    ]).default("USD"),
+    billingCountry: z.enum(["US", "CA"]),
+
+    currency: z.enum(["USD", "CAD"]),
 
     items: z.array(invoiceItemSchema)
         .min(1)
@@ -52,4 +50,21 @@ export const createInvoiceSchema = z.object({
         .max(5000)
         .optional()
 
-}).strict();
+}).strict().superRefine((data, ctx) => {
+
+    const expectedCurrency =
+        data.billingCountry === "US"
+            ? "USD"
+            : "CAD";
+
+    if (data.currency !== expectedCurrency) {
+
+        ctx.addIssue({
+            code: "custom",
+            path: ["currency"],
+            message: `Expected currency: ${expectedCurrency}`
+        });
+
+    }
+
+});

@@ -19,14 +19,11 @@ import { toast } from 'sonner';
 
 import { Button } from '@/components/ui/Button';
 
-import {
-  invoiceService,
-} from '@/services/invoice.service';
+import { invoiceService } from '@/services/invoice.service';
 
 import type {
   Invoice,
   InvoiceItemInput,
-  CreateInvoiceInput,
   PublishedInvoice,
 } from '@/services/invoice.service';
 
@@ -70,8 +67,15 @@ export const InvoiceBuilder: React.FC<
   const [diagnosisSaved, setDiagnosisSaved] =
     useState(false);
 
-  const [currency, setCurrency] =
-    useState<CreateInvoiceInput['currency']>('USD');
+  // ==================== BILLING COUNTRY ====================
+
+  const [billingCountry, setBillingCountry] =
+    useState<'US' | 'CA'>('US');
+
+  const currency: 'USD' | 'CAD' =
+    billingCountry === 'US' ? 'USD' : 'CAD';
+
+  // ==================== INVOICE STATE ====================
 
   const [items, setItems] =
     useState<InvoiceItemInput[]>([
@@ -102,7 +106,8 @@ export const InvoiceBuilder: React.FC<
 
   const [loadFailed, setLoadFailed] = useState(false);
 
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] =
+    useState<string | null>(null);
 
   // ==================== LOAD EXISTING DATA ====================
 
@@ -242,7 +247,7 @@ export const InvoiceBuilder: React.FC<
 
   async function saveDiagnosis() {
 
-    if (busyRef.current) return;
+    if (busyRef.current || disabled || locked) return;
 
     const value = diagnosis.trim();
 
@@ -296,6 +301,7 @@ export const InvoiceBuilder: React.FC<
     if (
       busyRef.current ||
       invoice ||
+      loading ||
       loadFailed
     ) return;
 
@@ -304,6 +310,19 @@ export const InvoiceBuilder: React.FC<
     if (!diagnosisSaved) {
 
       setError('Save the technical diagnosis first.');
+
+      return;
+
+    }
+
+    if (
+      billingCountry !== 'US' &&
+      billingCountry !== 'CA'
+    ) {
+
+      setError(
+        'Only United States and Canada are supported.'
+      );
 
       return;
 
@@ -362,6 +381,8 @@ export const InvoiceBuilder: React.FC<
 
         supportSessionId: sessionId,
 
+        billingCountry,
+
         currency,
 
         items: items.map(item => ({
@@ -398,14 +419,15 @@ export const InvoiceBuilder: React.FC<
 
   }
 
-  // ==================== PUBLISH ====================
+  // ==================== PUBLISH INVOICE ====================
 
   async function publishInvoice() {
 
     if (
       !invoice ||
       invoice.status !== 'DRAFT' ||
-      busyRef.current
+      busyRef.current ||
+      disabled
     ) return;
 
     busyRef.current = true;
@@ -586,7 +608,9 @@ export const InvoiceBuilder: React.FC<
         {loading && (
 
           <p className="text-sm text-slate-500">
+
             Loading existing invoice information...
+
           </p>
 
         )}
@@ -595,41 +619,112 @@ export const InvoiceBuilder: React.FC<
 
           <>
 
-            {/* CURRENCY */}
+            {/* BILLING COUNTRY AND CURRENCY */}
 
-            <div>
+            <div className="space-y-4">
 
-              <label className="mb-2 block text-sm font-semibold">
+              <div>
 
-                Billing Currency
+                <label
+                  htmlFor="billing-country"
+                  className="mb-2 block text-sm font-semibold"
+                >
 
-              </label>
+                  Customer Billing Country
 
-              <select
+                </label>
 
-                value={currency}
+                <select
 
-                disabled={disabled}
+                  id="billing-country"
 
-                onChange={event => setCurrency(
-                  event.target.value as CreateInvoiceInput['currency']
-                )}
+                  value={billingCountry}
 
-                className={inputClass}
+                  disabled={disabled}
 
-              >
+                  onChange={event =>
 
-                <option value="USD">USD — US Dollar</option>
+                    setBillingCountry(
+                      event.target.value as 'US' | 'CA'
+                    )
 
-                <option value="EUR">EUR — Euro</option>
+                  }
 
-                <option value="GBP">GBP — British Pound</option>
+                  className={inputClass}
 
-              </select>
+                >
+
+                  <option value="US">
+
+                    United States
+
+                  </option>
+
+                  <option value="CA">
+
+                    Canada
+
+                  </option>
+
+                </select>
+
+                <p className="mt-1 text-xs text-slate-500">
+
+                  Confirm the customer's billing country.
+                  Only the United States and Canada are supported.
+
+                </p>
+
+              </div>
+
+              <div>
+
+                <label
+                  htmlFor="billing-currency"
+                  className="mb-2 block text-sm font-semibold"
+                >
+
+                  Billing Currency
+
+                </label>
+
+                <input
+
+                  id="billing-currency"
+
+                  readOnly
+
+                  value={
+                    currency === 'USD'
+                      ? 'USD — US Dollar'
+                      : 'CAD — Canadian Dollar'
+                  }
+
+                  className={`${inputClass} bg-slate-100`}
+
+                />
+
+                <p className="mt-1 text-xs text-slate-500">
+
+                  Currency is automatically selected
+                  based on the billing country.
+                  Enter service prices in the selected currency.
+
+                </p>
+
+              </div>
+
+              <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
+
+                <CheckCircle2 className="h-4 w-4" />
+
+                Supported billing region
+
+              </div>
 
             </div>
 
-            {/* ITEMS */}
+            {/* INVOICE ITEMS */}
 
             {items.map((item, index) => (
 
@@ -718,7 +813,11 @@ export const InvoiceBuilder: React.FC<
 
                       onChange={event => updateItem(
                         index,
-                        { quantity: Number(event.target.value) }
+                        {
+                          quantity: Number(
+                            event.target.value
+                          )
+                        }
                       )}
 
                     />
@@ -749,7 +848,9 @@ export const InvoiceBuilder: React.FC<
 
                       onChange={event => updateItem(
                         index,
-                        { unitPrice: event.target.value }
+                        {
+                          unitPrice: event.target.value
+                        }
                       )}
 
                     />
@@ -799,7 +900,7 @@ export const InvoiceBuilder: React.FC<
 
                 <label className="mb-2 block text-sm">
 
-                  Tax Amount
+                  Tax Amount ({currency})
 
                 </label>
 
@@ -829,7 +930,7 @@ export const InvoiceBuilder: React.FC<
 
                 <label className="mb-2 block text-sm">
 
-                  Discount
+                  Discount ({currency})
 
                 </label>
 
@@ -857,7 +958,7 @@ export const InvoiceBuilder: React.FC<
 
             </div>
 
-            {/* NOTES */}
+            {/* ADDITIONAL NOTES */}
 
             <textarea
 
@@ -871,21 +972,41 @@ export const InvoiceBuilder: React.FC<
 
               disabled={disabled}
 
-              onChange={event => setNotes(event.target.value)}
+              onChange={event =>
+                setNotes(event.target.value)
+              }
 
               className={inputClass}
 
             />
 
-            {/* TOTALS */}
+            {/* INVOICE TOTALS */}
 
             <div className="space-y-3 border-t border-slate-200 pt-4 text-sm">
 
               <div className="flex justify-between">
 
+                <span>Billing Country</span>
+
+                <span>
+
+                  {billingCountry === 'US'
+                    ? 'United States'
+                    : 'Canada'}
+
+                </span>
+
+              </div>
+
+              <div className="flex justify-between">
+
                 <span>Subtotal</span>
 
-                <span>{currency} {subtotal.toFixed(2)}</span>
+                <span>
+
+                  {currency} {subtotal.toFixed(2)}
+
+                </span>
 
               </div>
 
@@ -893,7 +1014,12 @@ export const InvoiceBuilder: React.FC<
 
                 <span>Tax</span>
 
-                <span>{currency} {(Number(taxAmount) || 0).toFixed(2)}</span>
+                <span>
+
+                  {currency}{' '}
+                  {(Number(taxAmount) || 0).toFixed(2)}
+
+                </span>
 
               </div>
 
@@ -901,7 +1027,12 @@ export const InvoiceBuilder: React.FC<
 
                 <span>Discount</span>
 
-                <span>−{currency} {(Number(discount) || 0).toFixed(2)}</span>
+                <span>
+
+                  −{currency}{' '}
+                  {(Number(discount) || 0).toFixed(2)}
+
+                </span>
 
               </div>
 
@@ -909,7 +1040,11 @@ export const InvoiceBuilder: React.FC<
 
                 <span>Total</span>
 
-                <span>{currency} {total.toFixed(2)}</span>
+                <span>
+
+                  {currency} {total.toFixed(2)}
+
+                </span>
 
               </div>
 
@@ -927,7 +1062,9 @@ export const InvoiceBuilder: React.FC<
 
               <Receipt className="h-4 w-4" />
 
-              Generate Invoice
+              {busy
+                ? 'Processing...'
+                : 'Generate Invoice'}
 
             </Button>
 
@@ -961,19 +1098,56 @@ export const InvoiceBuilder: React.FC<
 
             </p>
 
+            <p className="text-sm">
+
+              Billing Country:{' '}
+
+              {invoice.billingCountry === 'US'
+                ? 'United States'
+                : invoice.billingCountry === 'CA'
+                  ? 'Canada'
+                  : 'Not recorded'}
+
+            </p>
+
+            <p className="text-sm">
+
+              Currency: {invoice.currency}
+
+            </p>
+
+            {!invoice.billingCountry && (
+
+              <p className="text-sm text-amber-700">
+
+                This invoice was created without a billing
+                country and is not eligible for PayPal payment.
+
+              </p>
+
+            )}
+
             {invoice.items.map((item, index) => (
 
               <div
+
                 key={index}
+
                 className="flex justify-between gap-3 text-sm"
+
               >
 
                 <span>
+
                   {item.description} × {item.quantity}
+
                 </span>
 
                 <span>
-                  {invoice.currency} {Number(item.amount).toFixed(2)}
+
+                  {invoice.currency}{' '}
+                  {Number(item.amount).toFixed(2)}
+
                 </span>
 
               </div>
@@ -1010,7 +1184,9 @@ export const InvoiceBuilder: React.FC<
 
               >
 
-                Publish Invoice
+                {busy
+                  ? 'Publishing...'
+                  : 'Publish Invoice'}
 
               </Button>
 
@@ -1094,7 +1270,7 @@ export const InvoiceBuilder: React.FC<
             <p className="text-xs text-slate-600">
 
               Copy the invoice link before closing this
-              workspace.
+              workspace. Share it only with the intended customer.
 
             </p>
 
@@ -1102,10 +1278,10 @@ export const InvoiceBuilder: React.FC<
 
               <p className="text-sm text-amber-700">
 
-                Payment gateway is not configured yet.
+                Invoice published successfully.
 
-                The customer can view the invoice, but
-                cannot make an online payment.
+                Online checkout is not yet available
+                through the customer invoice interface.
 
               </p>
 
@@ -1114,6 +1290,8 @@ export const InvoiceBuilder: React.FC<
           </div>
 
         )}
+
+        {/* ERROR MESSAGE */}
 
         {error && (
 

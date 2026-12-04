@@ -150,3 +150,105 @@ export const verifyPayPalWebhook = async (
 
     return result.verification_status === "SUCCESS";
 };
+
+// ==================== CREATE INVOICE PAYPAL ORDER ====================
+
+export const createInvoicePayPalOrder = async (
+    invoice,
+    payment,
+    publicToken
+) => {
+
+    const frontendUrl =
+        process.env.FRONTEND_URL ||
+        "http://localhost:5173";
+
+    const returnUrl = new URL(
+        `/invoice/${publicToken}`,
+        frontendUrl
+    );
+
+    returnUrl.searchParams.set(
+        "payment",
+        "approved"
+    );
+
+    const cancelUrl = new URL(
+        `/invoice/${publicToken}`,
+        frontendUrl
+    );
+
+    cancelUrl.searchParams.set(
+        "payment",
+        "cancelled"
+    );
+
+    return paypalRequest(
+        "POST",
+        "/v2/checkout/orders",
+        {
+            intent: "CAPTURE",
+
+            purchase_units: [
+                {
+                    reference_id: invoice.id,
+
+                    custom_id: payment.id,
+
+                    amount: {
+                        currency_code: invoice.currency,
+                        value: invoice.totalAmount.toFixed(2)
+                    },
+
+                    description: "Lin & S Technical Support"
+                }
+            ],
+
+            payment_source: {
+                paypal: {
+                    experience_context: {
+                        brand_name: "Lin & S Corporation",
+
+                        shipping_preference: "NO_SHIPPING",
+
+                        user_action: "PAY_NOW",
+
+                        return_url: returnUrl.toString(),
+
+                        cancel_url: cancelUrl.toString()
+                    }
+                }
+            }
+        },
+        payment.createRequestId
+    );
+
+};
+
+// ==================== GET INVOICE PAYPAL ORDER ====================
+
+export const getInvoicePayPalOrder = async (
+    paypalOrderId
+) => {
+
+    return paypalRequest(
+        "GET",
+        `/v2/checkout/orders/${encodeURIComponent(paypalOrderId)}`
+    );
+
+};
+
+// ==================== CAPTURE INVOICE PAYPAL ORDER ====================
+
+export const captureInvoicePayPalOrder = async (
+    payment
+) => {
+
+    return paypalRequest(
+        "POST",
+        `/v2/checkout/orders/${encodeURIComponent(payment.paypalOrderId)}/capture`,
+        {},
+        payment.captureRequestId
+    );
+
+};

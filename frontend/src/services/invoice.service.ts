@@ -4,6 +4,10 @@ import type { ApiResponse } from '@/types/api.types';
 
 // ==================== TYPES ====================
 
+export type BillingCountry = 'US' | 'CA';
+
+export type BillingCurrency = 'USD' | 'CAD';
+
 export interface InvoiceItemInput {
   description: string;
   quantity: number;
@@ -12,7 +16,8 @@ export interface InvoiceItemInput {
 
 export interface CreateInvoiceInput {
   supportSessionId: string;
-  currency: 'USD' | 'EUR' | 'GBP';
+  billingCountry: BillingCountry;
+  currency: BillingCurrency;
   items: InvoiceItemInput[];
   taxAmount: string;
   discount: string;
@@ -23,6 +28,7 @@ export interface Invoice {
   id: string;
   invoiceNumber: string;
   status: string;
+  billingCountry: BillingCountry | null;
   currency: string;
   subtotal: string;
   taxAmount: string;
@@ -31,6 +37,9 @@ export interface Invoice {
   paymentUrl: string | null;
   notes?: string | null;
   createdAt: string;
+  paidAt?: string | null;
+  dueDate?: string | null;
+
   items: {
     description: string;
     quantity: number;
@@ -45,6 +54,7 @@ export interface PublishedInvoice {
   invoiceUrl: string;
   publicToken: string;
   totalAmount: string;
+  billingCountry: BillingCountry | null;
   currency: string;
   paymentUrl: string | null;
   paymentAvailable: boolean;
@@ -59,11 +69,25 @@ export interface PublicInvoice
   supportSession: {
     category: string;
     diagnosis: string;
+
     customer: {
       customerNumber: number;
       name: string;
     };
   };
+}
+
+// ==================== PAYPAL TYPES ====================
+
+export interface PayPalCheckout {
+  paypalOrderId: string;
+  approvalUrl: string | null;
+  requiresCapture: boolean;
+}
+
+export interface PayPalCaptureResult {
+  invoiceStatus: string;
+  paymentStatus: string;
 }
 
 // ==================== API SERVICE ====================
@@ -138,6 +162,40 @@ export const invoiceService = {
     const { data } = await apiClient.get<
       ApiResponse<PublicInvoice>
     >(`/invoices/public/${encodeURIComponent(token)}`);
+
+    return data.data;
+
+  },
+
+  // ==================== CREATE PAYPAL CHECKOUT ====================
+
+  async createPayPalCheckout(
+    token: string
+  ): Promise<PayPalCheckout> {
+
+    const { data } = await apiClient.post<
+      ApiResponse<PayPalCheckout>
+    >(
+      `/invoices/public/${encodeURIComponent(token)}/paypal/create`,
+      {}
+    );
+
+    return data.data;
+
+  },
+
+  // ==================== CAPTURE PAYPAL PAYMENT ====================
+
+  async capturePayPalPayment(
+    token: string
+  ): Promise<PayPalCaptureResult> {
+
+    const { data } = await apiClient.post<
+      ApiResponse<PayPalCaptureResult>
+    >(
+      `/invoices/public/${encodeURIComponent(token)}/paypal/capture`,
+      {}
+    );
 
     return data.data;
 

@@ -1,7 +1,12 @@
-
+import {
+    sendInvoiceEmail
+} from "../services/invoice-email.service.js";
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import {
+    validatePaymentRegion
+} from "../config/payment.config.js";
 
 import {
     calculateInvoice,
@@ -13,16 +18,19 @@ import {
 // ==================== CREATE INVOICE ====================
 
 export const createInvoice = asyncHandler(
-    async (req, res) => {
+            async (req, res) => {
 
-        const {
+                const {
             supportSessionId,
+            billingCountry,
             currency,
             items,
             taxAmount,
             discount,
             notes
-        } = req.body;
+            } = req.body;
+
+            validatePaymentRegion(billingCountry, currency);
 
         const calculated = calculateInvoice(
             items,
@@ -89,6 +97,8 @@ export const createInvoice = asyncHandler(
                             generateInvoiceNumber(),
 
                         supportSessionId,
+
+                        billingCountry,
 
                         currency,
 
@@ -210,6 +220,8 @@ export const getInvoiceById = asyncHandler(
 
 // ==================== PUBLISH INVOICE ====================
 
+// ==================== PUBLISH INVOICE ====================
+
 export const publishInvoice = asyncHandler(
     async (req, res) => {
 
@@ -219,7 +231,22 @@ export const publishInvoice = asyncHandler(
                 id: req.params.id,
 
                 supportSession: {
-                    agentId: req.user.id
+                    agentId: req.user.id,
+                    status: "ACTIVE"
+                }
+            },
+
+            include: {
+                supportSession: {
+                    select: {
+                        customer: {
+                            select: {
+                                customerNumber: true,
+                                name: true,
+                                email: true
+                            }
+                        }
+                    }
                 }
             }
 
@@ -251,6 +278,8 @@ export const publishInvoice = asyncHandler(
             frontendUrl
         ).toString();
 
+        // ==================== PUBLISH ====================
+
         const updated = await prisma.invoice.updateMany({
 
             where: {
@@ -258,7 +287,8 @@ export const publishInvoice = asyncHandler(
                 status: "DRAFT",
 
                 supportSession: {
-                    agentId: req.user.id
+                    agentId: req.user.id,
+                    status: "ACTIVE"
                 }
             },
 
@@ -277,36 +307,97 @@ export const publishInvoice = asyncHandler(
             );
         }
 
+        // ==================== SEND EMAIL ====================
+
+        const customer =
+            invoice.supportSession.customer;
+
+        let emailStatus = "FAILED";
+
+        try {
+
+            if (!customer.email) {
+                throw new Error(
+                    "Customer email is unavailable"
+                );
+            }
+
+            await sendInvoiceEmail({
+                customer,
+                invoice,
+                invoiceUrl
+            });
+
+            emailStatus = "ACCEPTED";
+
+            console.log(
+                "Invoice email accepted by SMTP server:",
+                invoice.invoiceNumber
+            );
+
+        } catch (error) {
+
+            console.error(
+                "Invoice email failed:",
+                error.code || "EMAIL_SEND_FAILED"
+            );
+
+        }
+
+        // ==================== PAYMENT AVAILABILITY ====================
+
+        const supportedBillingRegion =
+            (
+                invoice.billingCountry === "US" &&
+                invoice.currency === "USD"
+            ) ||
+            (
+                invoice.billingCountry === "CA" &&
+                invoice.currency === "CAD"
+            );
+
+        const paypalConfigured =
+            process.env.PAYPAL_MODE === "sandbox" &&
+            process.env.PAYPAL_BASE_URL ===
+                "https://api-m.sandbox.paypal.com" &&
+            Boolean(process.env.PAYPAL_CLIENT_ID) &&
+            Boolean(process.env.PAYPAL_CLIENT_SECRET);
+
+        const paymentAvailable =
+            supportedBillingRegion &&
+            paypalConfigured &&
+            invoice.totalAmount.gt(0);
+
+        // ==================== RESPONSE ====================
+
         res.set("Cache-Control", "no-store");
 
         res.status(200).json({
 
             success: true,
 
-            message: "Invoice published successfully",
+            message:
+                emailStatus === "ACCEPTED"
+                    ? "Invoice published and email accepted for delivery"
+                    : "Invoice published, but email delivery failed",
 
             data: {
-
                 invoiceId: invoice.id,
-
                 invoiceNumber: invoice.invoiceNumber,
-
                 invoiceUrl,
-
                 publicToken: token,
 
                 totalAmount: invoice.totalAmount,
-
                 currency: invoice.currency,
+                billingCountry: invoice.billingCountry,
 
-                paymentUrl: invoice.paymentUrl,
+                paymentUrl: null,
+                paymentAvailable,
 
-                paymentAvailable: Boolean(
-                    invoice.paymentUrl
-                ),
+                emailStatus,
+                emailRecipient: customer.email,
 
                 status: "SENT"
-
             }
 
         });
@@ -355,6 +446,7 @@ export const getPublicInvoice = asyncHandler(
                 discount: true,
                 totalAmount: true,
                 paymentUrl: true,
+                billingCountry:true,
                 notes: true,
                 createdAt: true,
                 dueDate: true,
@@ -398,9 +490,24 @@ export const getPublicInvoice = asyncHandler(
             );
         }
 
-        const paymentAvailable =
-            invoice.status === "SENT" &&
-            Boolean(invoice.paymentUrl);
+        const supportedBillingRegion =
+          (invoice.billingCountry === "US" &&
+          invoice.currency === "USD") ||
+         (invoice.billingCountry === "CA" &&
+          invoice.currency === "CAD");
+
+            const paypalConfigured =
+            process.env.PAYPAL_MODE === "sandbox" &&
+            process.env.PAYPAL_BASE_URL ===
+                "https://api-m.sandbox.paypal.com" &&
+            Boolean(process.env.PAYPAL_CLIENT_ID) &&
+            Boolean(process.env.PAYPAL_CLIENT_SECRET);
+
+            const paymentAvailable =
+            ["SENT", "PROCESSING"].includes(invoice.status) &&
+            supportedBillingRegion &&
+            paypalConfigured &&
+            invoice.totalAmount.gt(0);
 
         res.set("Cache-Control", "no-store");
         res.set("Referrer-Policy", "no-referrer");
@@ -413,9 +520,7 @@ export const getPublicInvoice = asyncHandler(
 
                 ...invoice,
 
-                paymentUrl: paymentAvailable
-                    ? invoice.paymentUrl
-                    : null,
+                paymentUrl: null,
 
                 paymentAvailable
 

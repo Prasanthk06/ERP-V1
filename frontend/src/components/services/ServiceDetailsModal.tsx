@@ -112,7 +112,11 @@ export const ServiceDetailsModal: React.FC<ServiceDetailsModalProps> = ({
                     {isQuoteOnly ? 'Pricing Model' : 'Indicative Pricing'}
                   </p>
                   <p className="mt-1 font-display text-xl font-bold text-[#14243B] tabular-nums">
-                    {formatCurrency(service.pricing.amount, service.pricing.currency)}
+                    {isQuoteOnly
+                      ? service.isPlaceholder
+                        ? 'Custom Scope Quote'
+                        : 'Zero Upfront Fee'
+                      : formatCurrency(service.pricing.amount, service.pricing.currency)}
                   </p>
                   <p className="text-xs text-[#6B7280]">{service.pricing.billingLabel}</p>
                 </div>

@@ -2,13 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowRight,
-  Bot,
   Check,
   CheckCircle2,
   Clock,
+  FileText,
   Headphones,
+  LayoutGrid,
   Monitor,
   MousePointer2,
   Printer,
@@ -16,12 +16,11 @@ import {
   Send,
   Server,
   ShieldCheck,
+  Sparkles,
   Wifi,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { LiveSupportPanel } from '@/components/support/LiveSupportPanel';
-import { BrandLogo } from '@/components/common/BrandLogo';
-import { Button } from '@/components/ui/Button';
 import { guestOnboardingService } from '@/services/onboarding.service';
 import type {
   GuestIntake,
@@ -54,14 +53,14 @@ const QUESTIONS: IntakeQuestion[] = [
   {
     field: 'name',
     prompt: 'What is your full name?',
-    helper: 'Please enter your full legal or corporate contact name.',
-    placeholder: 'Enter your full name',
+    helper: 'Enter your full legal or business contact name.',
+    placeholder: 'Enter your full name...',
     inputType: 'text',
   },
   {
     field: 'email',
     prompt: 'What is your email address?',
-    helper: 'We will send your case confirmation and post-diagnosis summary here.',
+    helper: 'Case confirmation and invoice links will be delivered here.',
     placeholder: 'example@email.com',
     inputType: 'email',
   },
@@ -75,15 +74,15 @@ const QUESTIONS: IntakeQuestion[] = [
   {
     field: 'category',
     prompt: 'Which service do you require assistance with?',
-    helper: 'Choose the support domain that matches your technical issue.',
+    helper: 'Select Printer, Server, or Wi-Fi support below.',
     placeholder: 'Select a service',
     inputType: 'select',
   },
   {
     field: 'issue',
     prompt: 'Please describe the technical issue you are experiencing.',
-    helper: 'Share symptoms, error messages, or affected equipment details.',
-    placeholder: 'Describe your issue in detail...',
+    helper: 'Share symptoms, error messages, or affected devices.',
+    placeholder: 'Describe your technical issue...',
     inputType: 'textarea',
   },
 ];
@@ -92,24 +91,29 @@ const SERVICE_CATEGORIES = [
   {
     value: 'PRINTER',
     label: 'Printer Support',
-    detail: 'Spooler, drivers & queues',
+    detail: 'Spooler & print queues',
     icon: Printer,
-    iconStyle: 'border-indigo-200 bg-indigo-50 text-[#3730A3]',
   },
   {
     value: 'SERVER',
     label: 'Server Support',
-    detail: 'Runtime, storage & node health',
+    detail: 'Runtime & server health',
     icon: Server,
-    iconStyle: 'border-teal-200 bg-teal-50 text-[#0F766E]',
   },
   {
     value: 'WIFI',
     label: 'Wi-Fi Support',
-    detail: 'Access points, VLAN & signal',
+    detail: 'Access points & VLAN',
     icon: Wifi,
-    iconStyle: 'border-amber-200 bg-amber-50 text-[#B45309]',
   },
+] as const;
+
+const FOOTER_TOPIC_PILLS = [
+  { label: 'Printer Queues', icon: Printer },
+  { label: 'Server Triage', icon: Server },
+  { label: 'Wi-Fi & VLAN', icon: Wifi },
+  { label: 'Diagnosis First', icon: FileText },
+  { label: 'No Upfront Fee', icon: ShieldCheck },
 ] as const;
 
 // ==================== SUPPORT MODES ====================
@@ -118,29 +122,20 @@ const SUPPORT_MODES = [
   {
     value: 'VOICE' as const,
     title: 'Voice Assistance',
-    tag: 'Audio Channel',
-    description: 'Speak directly with our technical support engineer.',
+    description: 'Speak directly with our assigned support specialist.',
     icon: Headphones,
-    accentBar: 'bg-[#3730A3]',
-    iconBox: 'border-indigo-200 bg-indigo-50 text-[#3730A3]',
   },
   {
     value: 'SCREEN_SHARE' as const,
     title: 'Screen Sharing',
-    tag: 'Live Screen',
-    description: 'Share your screen in real time so our engineer can guide you.',
+    description: 'Share your screen in real time so our specialist can guide you.',
     icon: Monitor,
-    accentBar: 'bg-[#2563EB]',
-    iconBox: 'border-blue-200 bg-blue-50 text-[#2563EB]',
   },
   {
     value: 'REMOTE_ACCESS' as const,
     title: 'Remote Assistance',
-    tag: 'Direct Control',
     description: 'Request hands-on resolution via approved remote tools.',
     icon: MousePointer2,
-    accentBar: 'bg-[#059669]',
-    iconBox: 'border-emerald-200 bg-emerald-50 text-[#059669]',
   },
 ];
 
@@ -186,6 +181,59 @@ function formatAnswerDisplay(record: AnswerRecord): string {
   return record.answer;
 }
 
+// ==================== CONCIERGE MASCOT SVG ====================
+
+const ConciergeAvatar: React.FC<{ size?: 'sm' | 'lg' }> = ({ size = 'lg' }) => {
+  if (size === 'sm') {
+    return (
+      <svg
+        width="20"
+        height="20"
+        viewBox="0 0 32 32"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
+      >
+        <rect x="6" y="7" width="20" height="15" rx="6" fill="#2563EB" />
+        <rect x="9.5" y="11" width="13" height="7" rx="2.5" fill="#0B1B35" />
+        <circle cx="13.5" cy="14.5" r="1.4" fill="#60A5FA" />
+        <circle cx="18.5" cy="14.5" r="1.4" fill="#60A5FA" />
+        <path d="M12 24H20" stroke="#2563EB" strokeWidth="2.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      width="86"
+      height="88"
+      viewBox="0 0 96 98"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      aria-hidden="true"
+    >
+      {/* Left & Right Headset Fins */}
+      <path d="M26 52C17 55 15 68 20 75C23 79 29 76 31 69L26 52Z" fill="#4F6EF7" />
+      <path d="M70 52C79 55 81 68 76 75C73 79 67 76 65 69L70 52Z" fill="#4F6EF7" />
+      {/* Body */}
+      <ellipse cx="48" cy="64" rx="21" ry="22" fill="#E8EEFA" stroke="#CBD5E1" strokeWidth="1.5" />
+      <circle cx="42" cy="59" r="1.7" fill="#1E293B" />
+      <circle cx="48" cy="59" r="1.7" fill="#1E293B" />
+      <circle cx="54" cy="59" r="1.7" fill="#1E293B" />
+      <rect x="43" y="69" width="10" height="2.4" rx="1.2" fill="#334155" />
+      {/* Head Visor */}
+      <rect x="27" y="16" width="42" height="28" rx="9" fill="#0B1120" />
+      <rect x="31" y="20" width="34" height="20" rx="6" fill="#0F172A" stroke="#334155" strokeWidth="1" />
+      {/* Expressive Eyes */}
+      <path d="M38 30C39.2 27.8 42.3 27.8 43.5 30" stroke="#F8FAFC" strokeWidth="2.4" strokeLinecap="round" />
+      <path d="M52.5 30C53.7 27.8 56.8 27.8 58 30" stroke="#F8FAFC" strokeWidth="2.4" strokeLinecap="round" />
+      {/* Ear Nodes */}
+      <rect x="22" y="25" width="5" height="10" rx="2.5" fill="#2563EB" />
+      <rect x="69" y="25" width="5" height="10" rx="2.5" fill="#2563EB" />
+    </svg>
+  );
+};
+
 // ==================== CHATBOT PAGE ====================
 
 export const ChatbotPage: React.FC = () => {
@@ -198,7 +246,9 @@ export const ChatbotPage: React.FC = () => {
   const [registration, setRegistration] = useState<GuestRegistration | null>(null);
   const [selectedMode, setSelectedMode] = useState<SupportMode | null>(null);
   const [session, setSession] = useState<GuestSupportSession | null>(null);
+  const [waitSeconds, setWaitSeconds] = useState(59);
 
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const busyRef = useRef(false);
 
@@ -209,6 +259,27 @@ export const ChatbotPage: React.FC = () => {
 
   const guestToken = registration?.guestToken;
   const sessionStatus = session?.status;
+  const isWaitingForAdmin = Boolean(selectedMode && (!sessionStatus || sessionStatus === 'PENDING'));
+
+  useEffect(() => {
+    if (!isWaitingForAdmin) {
+      setWaitSeconds(59);
+      return;
+    }
+
+    setWaitSeconds(59);
+    const timer = window.setInterval(() => {
+      setWaitSeconds((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [isWaitingForAdmin]);
+
+  const countdownLabel = `${String(Math.floor(waitSeconds / 60)).padStart(2, '0')}:${String(
+    waitSeconds % 60
+  ).padStart(2, '0')}`;
 
   // ==================== AUTO SCROLL ====================
 
@@ -216,7 +287,14 @@ export const ChatbotPage: React.FC = () => {
     if (answers.length === 0 && !registration && !selectedMode && !sessionStatus) {
       return;
     }
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const container = scrollContainerRef.current;
+    if (container) {
+      if (typeof container.scrollTo === 'function') {
+        container.scrollTo({ top: container.scrollHeight, behavior: 'smooth' });
+      } else {
+        container.scrollTop = container.scrollHeight;
+      }
+    }
   }, [answers.length, registration, selectedMode, sessionStatus]);
 
   // ==================== SUBMIT ANSWER ====================
@@ -376,76 +454,38 @@ export const ChatbotPage: React.FC = () => {
 
   // ==================== USER INTERFACE ====================
 
+  const showWelcomeMascot = !registration && answers.length === 0;
+
   return (
-    <div className="flex min-h-screen flex-col bg-[#F1F4F8]">
-      {/* TOP NAVIGATION BAR */}
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-14 max-w-4xl items-center justify-between gap-4 px-4 sm:px-6">
-          <div className="flex items-center gap-3.5">
-            <Link to="/" aria-label="Lin and S Corporation Home">
-              <BrandLogo compact />
-            </Link>
-            <span className="hidden h-4 w-px bg-slate-200 sm:block" aria-hidden="true" />
-            <span className="hidden font-mono text-[11px] font-semibold uppercase tracking-[0.18em] text-[#0B1B35] sm:inline-block">
-              Technical Support Desk
-            </span>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50/70 px-3 py-1 text-[11px] font-semibold text-[#047857] sm:inline-flex">
-              <ShieldCheck className="h-3.5 w-3.5 text-[#059669]" aria-hidden="true" />
-              <span>No Upfront Payment</span>
-            </div>
-
-            <Link
-              to="/"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-[#0B1B35] transition-colors hover:border-[#0B1B35] hover:bg-slate-50"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Back</span>
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {/* ARCHITECTURAL CHAT WORKSPACE */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col px-3 py-4 sm:px-6 sm:py-6">
-        <div className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_20px_50px_-20px_rgba(11,27,53,0.14)]">
-          {/* OBSIDIAN EXECUTIVE CONCIERGE HEADER */}
-          <div className="bg-[#0B1B35] text-white">
-            <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-4">
-              <div className="flex items-center gap-3.5">
-                <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white">
-                  <Bot className="h-5 w-5" aria-hidden="true" />
-                  <span
-                    className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[#0B1B35] bg-[#10B981]"
-                    aria-hidden="true"
-                  />
-                </div>
-                <div>
-                  <p className="font-display text-sm font-bold tracking-tight text-white">
-                    Lin &amp; S Technical Concierge
-                  </p>
-                  <p className="text-xs text-slate-300">
-                    {session?.status === 'ACTIVE'
-                      ? `Live session active with ${session.agent?.name ?? 'Technical Support'}`
-                      : 'Direct Diagnostic Intake • Encrypted Engineer Dispatch'}
-                  </p>
-                </div>
+    <div className="fixed inset-0 flex h-[100dvh] w-full flex-col overflow-hidden bg-white">
+      <div className="flex min-h-0 w-full flex-1 overflow-hidden bg-white">
+        {/* MAIN WORKSPACE CANVAS */}
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[radial-gradient(circle_at_85%_20%,rgba(253,230,210,0.45),rgba(224,235,255,0.4)_35%,rgba(255,255,255,1)_72%)]">
+          {/* TOP HEADER BAR */}
+          <header className="shrink-0">
+            <div className="flex items-center justify-between gap-3 px-5 py-4 sm:px-7">
+              <div className="inline-flex items-center gap-2.5 rounded-full border border-slate-200/90 bg-white px-4 py-2 shadow-2xs">
+                <ConciergeAvatar size="sm" />
+                <span className="text-sm font-semibold text-slate-800">
+                  Technical Support Desk
+                </span>
               </div>
 
-              <div className="flex items-center gap-2.5">
-                <h1 className="rounded-full border border-white/15 bg-white/10 px-3.5 py-1 font-mono text-[11px] font-semibold tracking-wider text-white tabular-nums">
-                  {registration
-                    ? 'Customer Registration Complete'
-                    : `Question ${answers.length + 1} of 5`}
-                </h1>
-              </div>
+              <span className="hidden font-display text-sm font-semibold text-slate-700 sm:inline-block">
+                Lin &amp; S Support
+              </span>
+
+              <Link
+                to="/"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#0B1120] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#2563EB]"
+              >
+                <span>Back to Site</span>
+                <LayoutGrid className="h-4 w-4" aria-hidden="true" />
+              </Link>
             </div>
 
-            {/* HAIRLINE EDGE PROGRESS BAR */}
             <div
-              className="h-1 w-full bg-[#162B4D]"
+              className="h-[2px] w-full bg-slate-100"
               role="progressbar"
               aria-valuenow={progress}
               aria-valuemin={0}
@@ -456,352 +496,334 @@ export const ChatbotPage: React.FC = () => {
                 style={{ width: `${progress}%` }}
               />
             </div>
-          </div>
+          </header>
 
-          {/* MESSAGE STREAM */}
-          <div className="flex-1 space-y-6 overflow-y-auto bg-[#FAFBFD] px-5 py-7 sm:px-8">
-            {/* CONCIERGE INTRO */}
-            <div className="flex items-start gap-3">
-              <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0B1B35] text-white">
-                <Bot className="h-4 w-4" aria-hidden="true" />
-              </div>
-
-              <div className="max-w-xl space-y-1">
-                <span className="block px-1 font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#2563EB]">
-                  Lin &amp; S Technical Support
-                </span>
-                <div className="rounded-2xl rounded-tl-sm border border-slate-200/90 bg-white px-5 py-4 shadow-[0_1px_6px_rgba(11,27,53,0.04)]">
-                  <p className="text-[14.5px] leading-relaxed text-[#1E293B]">
-                    Welcome to Lin &amp; S Corporation. Please answer five mandatory
-                    questions so our technical support team can assist you. No upfront
-                    payment is required.
+          {/* CONVERSATION & INTAKE STREAM */}
+          <div
+            ref={scrollContainerRef}
+            className="flex min-h-0 flex-1 flex-col overflow-y-auto px-4 py-6 sm:px-8"
+          >
+            <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
+              {/* HERO MASCOT GREETING (ON INITIAL VIEW) */}
+              {showWelcomeMascot && (
+                <div className="my-auto flex flex-col items-center py-6 text-center">
+                  <p className="font-display text-3xl tracking-tight sm:text-4xl">
+                    <span className="font-normal text-slate-400">Welcome to Lin &amp; S</span>{' '}
+                    <span className="font-semibold text-slate-900">
+                      Ready to Resolve Your Issue?
+                    </span>
                   </p>
-                  <p className="mt-2.5 border-t border-slate-100 pt-2.5 font-mono text-[11px] text-slate-400">
-                    Supported Systems: Printer • Server • Wi-Fi Infrastructure
-                  </p>
-                </div>
-              </div>
-            </div>
 
-            {/* PREVIOUS CONVERSATION TURNS */}
-            {answers.map((answer, index) => (
-              <React.Fragment key={answer.field}>
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0B1B35] text-white">
-                    <Bot className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <div className="max-w-lg rounded-2xl rounded-tl-sm border border-slate-200/80 bg-white px-4 py-3 shadow-[0_1px_4px_rgba(11,27,53,0.03)]">
-                    <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                      Question {index + 1} of 5
-                    </p>
-                    <p className="mt-0.5 text-sm font-semibold text-[#0B1B35]">
-                      {answer.prompt}
-                    </p>
-                  </div>
-                </div>
+                  <div className="relative mt-9 flex items-center justify-center">
+                    <div className="hidden -translate-x-5 -translate-y-4 items-center gap-2 rounded-full border border-slate-100 bg-white px-4 py-2.5 text-xs font-medium text-slate-700 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.12)] sm:inline-flex">
+                      <ConciergeAvatar size="sm" />
+                      <span>No upfront payment needed</span>
+                    </div>
 
-                <div className="flex justify-end">
-                  <div className="max-w-lg break-words rounded-2xl rounded-br-sm bg-[#0B1B35] px-4 py-3 text-sm text-white shadow-sm">
-                    <p className="whitespace-pre-wrap leading-relaxed">
-                      {formatAnswerDisplay(answer)}
-                    </p>
-                    <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-slate-300">
-                      <Check className="h-3 w-3 text-[#34D399]" aria-hidden="true" />
-                      <span>Submitted</span>
+                    <div className="mx-2 shrink-0">
+                      <ConciergeAvatar size="lg" />
+                    </div>
+
+                    <div className="hidden translate-x-5 -translate-y-8 items-center gap-2 rounded-full border border-slate-100 bg-white px-4 py-2.5 text-xs font-medium text-slate-700 shadow-[0_6px_20px_-6px_rgba(15,23,42,0.12)] sm:inline-flex">
+                      <ConciergeAvatar size="sm" />
+                      <span>Hey there! Need support?</span>
                     </div>
                   </div>
                 </div>
-              </React.Fragment>
-            ))}
+              )}
 
-            {/* CURRENT PROMPT */}
-            {!registration && currentQuestion && (
-              <div className="flex items-start gap-3">
-                <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white">
-                  <Bot className="h-4 w-4" aria-hidden="true" />
-                </div>
-
-                <div className="max-w-xl rounded-2xl rounded-tl-sm border border-[#2563EB]/25 bg-white px-5 py-4 shadow-[0_4px_20px_-8px_rgba(37,99,235,0.18)]">
-                  <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#2563EB]">
-                    Question {answers.length + 1} of 5
-                  </span>
-                  <p className="mt-1 font-display text-base font-bold text-[#0B1B35]">
-                    {currentQuestion.prompt}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">{currentQuestion.helper}</p>
-                </div>
-              </div>
-            )}
-
-            {/* REGISTRATION CONFIRMATION */}
-            {registration && (
-              <div className="overflow-hidden rounded-2xl border border-emerald-200 border-t-4 border-t-[#059669] bg-white p-6 shadow-subtle">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-[#059669]">
-                      <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+              {/* MESSAGE HISTORY */}
+              <div className={`${showWelcomeMascot ? 'mt-4' : 'mt-auto'} space-y-4`}>
+                {answers.map((answer, index) => (
+                  <React.Fragment key={answer.field}>
+                    <div className="flex justify-start">
+                      <div className="max-w-[82%] rounded-2xl rounded-tl-sm border border-slate-200/80 bg-white/90 px-5 py-3 shadow-2xs">
+                        <p className="font-mono text-xs font-medium uppercase tracking-wider text-slate-400">
+                          Question {index + 1} of 5
+                        </p>
+                        <p className="mt-1 text-base font-medium text-slate-800">
+                          {answer.prompt}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#059669]">
-                        Verified Intake Ticket
-                      </p>
-                      <h2 className="mt-0.5 font-display text-lg font-bold text-[#0B1B35]">
-                        Registration Successful
-                      </h2>
-                      <p className="mt-1 text-sm text-slate-600">
-                        Thank you, {registration.customerName}. Your information has been
-                        registered.
-                      </p>
-                    </div>
-                  </div>
 
-                  <div className="rounded-xl bg-[#0B1B35] px-5 py-3 text-white">
-                    <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-300">
-                      Your Customer Reference Number
-                    </p>
-                    <p className="mt-0.5 font-mono text-2xl font-bold tracking-widest text-white">
-                      {registration.customerNumber}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* ASSISTANCE METHOD SELECTION */}
-            {registration && !selectedMode && (
-              <div className="space-y-4">
-                <div className="flex items-start gap-3">
-                  <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-white">
-                    <Bot className="h-4 w-4" aria-hidden="true" />
-                  </div>
-                  <div className="rounded-2xl rounded-tl-sm border border-slate-200 bg-white px-5 py-3.5 shadow-subtle">
-                    <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#2563EB]">
-                      Channel Dispatch
-                    </p>
-                    <h2 className="mt-0.5 font-display text-base font-bold text-[#0B1B35]">
-                      Select Your Assistance Method
-                    </h2>
-                  </div>
-                </div>
-
-                <div className="grid gap-3 sm:grid-cols-3 sm:pl-11">
-                  {SUPPORT_MODES.map((mode) => {
-                    const Icon = mode.icon;
-                    return (
-                      <button
-                        key={mode.value}
-                        type="button"
-                        disabled={selectingMode}
-                        onClick={() => handleSelectMode(mode.value)}
-                        className="group relative flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-5 text-left shadow-subtle transition-all duration-150 hover:-translate-y-0.5 hover:border-[#2563EB] hover:shadow-card disabled:opacity-50"
-                      >
-                        <div className={`absolute inset-x-0 top-0 h-1 ${mode.accentBar}`} />
-
-                        <div
-                          className={`flex h-10 w-10 items-center justify-center rounded-lg border ${mode.iconBox}`}
-                        >
-                          <Icon className="h-5 w-5" aria-hidden="true" />
+                    <div className="flex justify-end">
+                      <div className="max-w-[78%] break-words rounded-2xl rounded-br-sm bg-[#0B1120] px-5 py-3 text-base text-white shadow-sm">
+                        <p className="whitespace-pre-wrap leading-relaxed">
+                          {formatAnswerDisplay(answer)}
+                        </p>
+                        <div className="mt-1.5 flex items-center justify-end gap-1 text-xs text-slate-300">
+                          <Check className="h-3.5 w-3.5 text-[#34D399]" aria-hidden="true" />
+                          <span>Recorded</span>
                         </div>
-
-                        <p className="mt-3 font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                          {mode.tag}
-                        </p>
-                        <p className="mt-0.5 font-display text-sm font-bold text-[#0B1B35]">
-                          {mode.title}
-                        </p>
-                        <p className="mt-1.5 flex-1 text-xs leading-relaxed text-slate-600">
-                          {mode.description}
-                        </p>
-
-                        <div className="mt-4 inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB] transition-transform group-hover:translate-x-0.5">
-                          <span>Connect Now</span>
-                          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {selectingMode && (
-                  <p className="pl-11 text-xs font-medium text-slate-500">
-                    Submitting your support request...
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* WAITING FOR EMPLOYEE */}
-            {selectedMode && (!session || session.status === 'PENDING') && (
-              <div className="overflow-hidden rounded-2xl border border-blue-200 border-t-4 border-t-[#2563EB] bg-white p-6 text-center shadow-subtle">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-blue-200 bg-blue-50 text-[#2563EB]">
-                  <Clock className="h-6 w-6" aria-hidden="true" />
-                </div>
-                <h2 className="mt-3 font-display text-lg font-bold text-[#0B1B35]">
-                  Waiting for a Support Employee
-                </h2>
-                <p className="mx-auto mt-2 max-w-md text-sm text-slate-600">
-                  Your request has been added to the support queue. We are waiting for an
-                  employee to accept it.
-                </p>
-                <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-3 py-1 font-mono text-xs font-semibold text-[#0B1B35]">
-                    Assistance mode: {selectedMode.replaceAll('_', ' ')}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={refreshSession}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-[#2563EB] transition-colors hover:border-[#2563EB]"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Check Status</span>
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* EMPLOYEE CONNECTED */}
-            {session?.status === 'ACTIVE' && (
-              <div className="overflow-hidden rounded-2xl border border-emerald-200 border-t-4 border-t-[#059669] bg-white p-6 shadow-subtle">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-[#059669]">
-                      <Headphones className="h-5 w-5" aria-hidden="true" />
+                      </div>
                     </div>
-                    <div>
-                      <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#059669]">
-                        Live Engineer Connected
+                  </React.Fragment>
+                ))}
+
+                {/* ACTIVE STEP PROMPT ABOVE COMPOSER WHEN PROGRESSING */}
+                {!registration && currentQuestion && answers.length > 0 && (
+                  <div className="flex justify-start">
+                    <div className="max-w-[85%] rounded-2xl rounded-tl-sm border border-blue-200/80 bg-white/95 px-5 py-3.5 shadow-sm">
+                      <p className="font-mono text-xs font-semibold uppercase tracking-wider text-[#2563EB]">
+                        Step {answers.length + 1} of 5
                       </p>
-                      <h2 className="font-display text-lg font-bold text-[#0B1B35]">
-                        Support Employee Assigned
-                      </h2>
-                      <p className="mt-0.5 text-sm text-slate-600">
-                        {session.agent?.name ?? 'A technical support employee'} has accepted
-                        your request.
+                      <p className="mt-1 text-base font-semibold text-slate-900 sm:text-lg">
+                        {currentQuestion.prompt}
                       </p>
+                      <p className="mt-1 text-sm text-slate-500">{currentQuestion.helper}</p>
                     </div>
-                  </div>
-
-                  <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-mono text-[11px] font-semibold uppercase text-[#059669]">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#059669]" />
-                    Active Workspace
-                  </span>
-                </div>
-
-                {registration && selectedMode && (
-                  <div className="mt-5">
-                    <LiveSupportPanel
-                      sessionId={registration.sessionId}
-                      guestToken={registration.guestToken}
-                      agentName={session.agent?.name ?? 'Technical Support'}
-                      mode={selectedMode}
-                    />
                   </div>
                 )}
-              </div>
-            )}
 
-            {/* CLOSED SESSION */}
-            {session?.status === 'CLOSED' && (
-              <div className="overflow-hidden rounded-2xl border border-slate-200 border-t-4 border-t-[#059669] bg-white p-6 shadow-subtle">
-                <div className="flex flex-wrap items-center justify-between gap-4">
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-[#059669]">
-                      <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
-                    </div>
-                    <div>
-                      <h2 className="font-display text-lg font-bold text-[#0B1B35]">
-                        Support Session Completed
-                      </h2>
-                      <p className="mt-0.5 text-sm text-slate-600">
-                        Thank you for choosing Lin &amp; S Corporation.
-                      </p>
+                {/* REGISTRATION CONFIRMATION */}
+                {registration && (
+                  <div className="rounded-2xl border border-emerald-200 bg-white/95 p-5 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-[#059669]">
+                          <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-[#059669]">
+                            Verified Intake Ticket
+                          </p>
+                          <h2 className="mt-0.5 font-display text-lg font-bold text-slate-900">
+                            Registration Successful
+                          </h2>
+                          <p className="mt-1 text-sm text-slate-600">
+                            Thank you, {registration.customerName}. Your request is registered.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl bg-[#0B1120] px-4 py-2.5 text-white">
+                        <p className="font-mono text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+                          Customer Reference
+                        </p>
+                        <p className="font-mono text-xl font-bold tracking-widest text-white">
+                          {registration.customerNumber}
+                        </p>
+                      </div>
                     </div>
                   </div>
+                )}
 
-                  <Link
-                    to="/"
-                    className="rounded-lg bg-[#0B1B35] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#2563EB]"
-                  >
-                    Return to Home
-                  </Link>
-                </div>
-              </div>
-            )}
-
-            {/* ERRORS */}
-            {error && (
-              <div
-                role="alert"
-                className="flex items-center gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-              >
-                <AlertCircle className="h-5 w-5 shrink-0" aria-hidden="true" />
-                <span>{error}</span>
-              </div>
-            )}
-
-            {sessionError && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
-              >
-                <p>{sessionError}</p>
-                <button
-                  type="button"
-                  onClick={refreshSession}
-                  className="mt-3 font-semibold underline"
-                >
-                  Refresh Support Status
-                </button>
-              </div>
-            )}
-
-            <div ref={messagesEndRef} />
-          </div>
-
-          {/* INTEGRATED COMPOSER BAR */}
-          {!registration && currentQuestion && (
-            <div className="border-t border-slate-200/80 bg-white px-5 py-4 sm:px-7">
-              <form onSubmit={handleSubmitAnswer} className="space-y-3">
-                {currentQuestion.inputType === 'select' ? (
+                {/* ASSISTANCE METHOD SELECTION */}
+                {registration && !selectedMode && (
                   <div className="space-y-3">
-                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                      {SERVICE_CATEGORIES.map((cat) => {
-                        const Icon = cat.icon;
-                        const isSelected = answerInput === cat.value;
+                    <div className="rounded-2xl border border-slate-200 bg-white/95 px-5 py-3.5 shadow-2xs">
+                      <p className="font-mono text-xs font-semibold uppercase tracking-[0.16em] text-[#2563EB]">
+                        Assistance Mode
+                      </p>
+                      <h2 className="mt-0.5 font-display text-base font-bold text-slate-900">
+                        Select Your Assistance Method
+                      </h2>
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {SUPPORT_MODES.map((mode) => {
+                        const Icon = mode.icon;
                         return (
                           <button
-                            key={cat.value}
+                            key={mode.value}
                             type="button"
-                            disabled={submitting}
-                            onClick={() => {
-                              setAnswerInput(cat.value);
-                              setError(null);
-                            }}
-                            className={`flex items-start gap-2.5 rounded-xl border p-3 text-left transition-all ${
-                              isSelected
-                                ? 'border-[#2563EB] bg-blue-50/70 ring-2 ring-[#2563EB]/20'
-                                : 'border-slate-200 bg-[#FAFBFD] hover:border-slate-300 hover:bg-white'
-                            }`}
+                            disabled={selectingMode}
+                            onClick={() => handleSelectMode(mode.value)}
+                            className="group flex flex-col rounded-2xl border border-slate-200 bg-white p-4 text-left shadow-sm transition-all hover:border-[#2563EB] disabled:opacity-50"
                           >
-                            <div
-                              className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${cat.iconStyle}`}
-                            >
-                              <Icon className="h-4 w-4" aria-hidden="true" />
+                            <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-100 bg-blue-50 text-[#2563EB]">
+                              <Icon className="h-5 w-5" aria-hidden="true" />
                             </div>
-                            <div>
-                              <p className="text-xs font-bold text-[#0B1B35]">
-                                {cat.label}
-                              </p>
-                              <p className="mt-0.5 text-[11px] leading-snug text-slate-500">
-                                {cat.detail}
-                              </p>
-                            </div>
+                            <p className="mt-3 text-sm font-bold text-slate-900">{mode.title}</p>
+                            <p className="mt-1 flex-1 text-xs leading-relaxed text-slate-500">
+                              {mode.description}
+                            </p>
+                            <span className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-[#2563EB]">
+                              <span>Select</span>
+                              <ArrowRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+                            </span>
                           </button>
                         );
                       })}
                     </div>
 
-                    <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-2 transition-all focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#2563EB]/10 sm:flex-row sm:items-center">
+                    {selectingMode && (
+                      <p className="text-sm font-medium text-slate-500">
+                        Submitting your support request...
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {/* WAITING FOR ADMIN ASSIGNMENT */}
+                {selectedMode && (!session || session.status === 'PENDING') && (
+                  <div className="rounded-2xl border border-blue-200 bg-white/95 p-6 text-center shadow-sm">
+                    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full border border-blue-200 bg-blue-50 text-[#2563EB]">
+                      <Clock className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                    <p className="mt-3 font-mono text-xs font-semibold uppercase tracking-[0.16em] text-[#2563EB]">
+                      Awaiting Admin Assignment
+                    </p>
+                    <h2 className="mt-1 font-display text-lg font-bold text-slate-900">
+                      Waiting for a Support Employee
+                    </h2>
+                    <p className="mx-auto mt-1.5 max-w-md text-sm leading-relaxed text-slate-600">
+                      Your request is in the queue and awaiting Admin assignment to an
+                      available support specialist.
+                    </p>
+
+                    <div className="mx-auto mt-4 inline-flex flex-col items-center rounded-2xl border border-blue-100 bg-[#F6F8FC] px-6 py-3">
+                      <span
+                        aria-live="off"
+                        className="font-mono text-2xl font-bold tracking-widest text-[#0B1120] tabular-nums"
+                      >
+                        {countdownLabel}
+                      </span>
+                      <span className="mt-1 text-xs font-medium text-slate-500">
+                        {waitSeconds > 0
+                          ? 'Estimated assignment countdown'
+                          : 'Queue extended — awaiting admin dispatch'}
+                      </span>
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                      <span className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-1.5 font-mono text-xs font-medium text-slate-700">
+                        Mode: {selectedMode.replaceAll('_', ' ')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={refreshSession}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#2563EB] transition-colors hover:border-[#2563EB]"
+                      >
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                        <span>Check Status</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* EMPLOYEE ASSIGNED & LIVE WORKSPACE */}
+                {session?.status === 'ACTIVE' && (
+                  <div className="rounded-2xl border border-emerald-200 bg-white/95 p-5 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-[#059669]">
+                          <Headphones className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#059669]">
+                            Specialist Assigned
+                          </p>
+                          <h2 className="font-display text-base font-bold text-slate-900">
+                            Support Employee Assigned
+                          </h2>
+                          <p className="text-xs text-slate-600">
+                            {session.agent?.name ?? 'A technical support employee'} has been
+                            assigned to your session.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    {registration && selectedMode && (
+                      <div className="mt-4">
+                        <LiveSupportPanel
+                          sessionId={registration.sessionId}
+                          guestToken={registration.guestToken}
+                          agentName={session.agent?.name ?? 'Technical Support'}
+                          mode={selectedMode}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* CLOSED SESSION */}
+                {session?.status === 'CLOSED' && (
+                  <div className="rounded-2xl border border-slate-200 bg-white/95 p-5 shadow-sm">
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-emerald-200 bg-emerald-50 text-[#059669]">
+                          <CheckCircle2 className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <div>
+                          <h2 className="font-display text-base font-bold text-slate-900">
+                            Support Session Completed
+                          </h2>
+                          <p className="text-xs text-slate-600">
+                            Thank you for choosing Lin &amp; S Corporation.
+                          </p>
+                        </div>
+                      </div>
+
+                      <Link
+                        to="/"
+                        className="rounded-xl bg-[#0B1120] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#2563EB]"
+                      >
+                        Return to Home
+                      </Link>
+                    </div>
+                  </div>
+                )}
+
+                {/* ERRORS */}
+                {error && (
+                  <div
+                    role="alert"
+                    className="flex items-center gap-2.5 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700"
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{error}</span>
+                  </div>
+                )}
+
+                {sessionError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-700"
+                  >
+                    <p>{sessionError}</p>
+                    <button
+                      type="button"
+                      onClick={refreshSession}
+                      className="mt-2 font-semibold underline"
+                    >
+                      Refresh Support Status
+                    </button>
+                  </div>
+                )}
+
+                <div ref={messagesEndRef} />
+              </div>
+            </div>
+          </div>
+
+          {/* TWO-TIER SIGNATURE COMPOSER & QUICK TOPIC PILLS */}
+          {!registration && currentQuestion && (
+            <div className="shrink-0 px-4 pb-5 pt-2 sm:px-8">
+              <div className="mx-auto max-w-3xl">
+                {/* TOP INFO STRIP ATTACHED TO COMPOSER */}
+                <div className="flex items-center justify-between gap-3 rounded-t-2xl border border-b-0 border-slate-200/80 bg-[#F6F8FC] px-4 py-2.5">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <Sparkles className="h-4 w-4 shrink-0 text-[#2563EB]" aria-hidden="true" />
+                    <h1 className="truncate text-sm font-medium text-slate-700">
+                      Question {answers.length + 1} of 5 • {currentQuestion.prompt}
+                    </h1>
+                  </div>
+                  <span className="shrink-0 rounded-lg bg-[#2563EB] px-3 py-1 font-mono text-xs font-semibold text-white tabular-nums">
+                    {progress}% Ready
+                  </span>
+                </div>
+
+                {/* MAIN WHITE COMPOSER CARD */}
+                <form
+                  onSubmit={handleSubmitAnswer}
+                  className="rounded-b-2xl rounded-t-none border border-slate-200 bg-white p-3.5 shadow-[0_12px_36px_-14px_rgba(15,23,42,0.14)] focus-within:border-[#2563EB]"
+                >
+                  <div className="flex items-start gap-2.5 px-1 py-1.5">
+                    <Sparkles className="mt-1.5 h-5 w-5 shrink-0 text-[#2563EB]" aria-hidden="true" />
+                    {currentQuestion.inputType === 'select' ? (
                       <select
                         value={answerInput}
                         disabled={submitting}
@@ -810,96 +832,119 @@ export const ChatbotPage: React.FC = () => {
                           setAnswerInput(event.target.value);
                           setError(null);
                         }}
-                        className="flex-1 bg-transparent px-3 py-2 text-sm text-[#0B1B35] focus:outline-none"
+                        className="w-full bg-transparent py-1 text-base text-slate-900 focus:outline-none"
                       >
-                        <option value="">Select a service</option>
+                        <option value="">Select a service...</option>
                         <option value="PRINTER">Printer Support</option>
                         <option value="SERVER">Server Support</option>
                         <option value="WIFI">Wi-Fi Support</option>
                       </select>
-
-                      <Button
-                        type="submit"
-                        variant="secondary"
-                        className="rounded-xl px-5"
-                        isLoading={submitting}
-                        disabled={submitting || !answerInput.trim()}
-                      >
-                        <span>Submit Answer</span>
-                        <Send className="h-4 w-4" aria-hidden="true" />
-                      </Button>
-                    </div>
+                    ) : currentQuestion.inputType === 'textarea' ? (
+                      <textarea
+                        rows={2}
+                        value={answerInput}
+                        disabled={submitting}
+                        aria-label={currentQuestion.prompt}
+                        placeholder={currentQuestion.placeholder}
+                        onChange={(event) => {
+                          setAnswerInput(event.target.value);
+                          setError(null);
+                        }}
+                        className="w-full resize-none bg-transparent py-1 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                      />
+                    ) : (
+                      <input
+                        type={currentQuestion.inputType}
+                        value={answerInput}
+                        disabled={submitting}
+                        aria-label={currentQuestion.prompt}
+                        placeholder={currentQuestion.placeholder}
+                        onChange={(event) => {
+                          setAnswerInput(event.target.value);
+                          setError(null);
+                        }}
+                        className="w-full bg-transparent py-1 text-base text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                      />
+                    )}
                   </div>
-                ) : currentQuestion.inputType === 'textarea' ? (
-                  <div className="space-y-2.5 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-3.5 transition-all focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#2563EB]/10">
-                    <textarea
-                      rows={3}
-                      value={answerInput}
-                      disabled={submitting}
-                      aria-label={currentQuestion.prompt}
-                      placeholder={currentQuestion.placeholder}
-                      onChange={(event) => {
-                        setAnswerInput(event.target.value);
-                        setError(null);
-                      }}
-                      className="w-full resize-none bg-transparent text-sm text-[#0B1B35] placeholder:text-slate-400 focus:outline-none"
-                    />
-                    <div className="flex items-center justify-between border-t border-slate-200/70 pt-2.5">
-                      <span className="text-[11px] text-slate-400">
-                        All five questions are mandatory.
+
+                  {/* COMPOSER BOTTOM TOOLBAR */}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {currentQuestion.inputType === 'select' ? (
+                        SERVICE_CATEGORIES.map((cat) => {
+                          const Icon = cat.icon;
+                          const selected = answerInput === cat.value;
+                          return (
+                            <button
+                              key={cat.value}
+                              type="button"
+                              disabled={submitting}
+                              onClick={() => {
+                                setAnswerInput(cat.value);
+                                setError(null);
+                              }}
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors sm:text-sm ${
+                                selected
+                                  ? 'border-[#2563EB] bg-blue-50 text-[#2563EB]'
+                                  : 'border-slate-200 bg-[#FAFBFD] text-slate-600 hover:border-[#2563EB] hover:text-[#2563EB]'
+                              }`}
+                            >
+                              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{cat.label}</span>
+                            </button>
+                          );
+                        })
+                      ) : (
+                        <span className="px-1 text-xs text-slate-500 sm:text-sm">
+                          {currentQuestion.helper}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#334155] text-white"
+                        title="Voice & live support enabled after triage"
+                      >
+                        <Headphones className="h-4 w-4" />
                       </span>
-                      <Button
+
+                      <button
                         type="submit"
-                        variant="secondary"
-                        className="rounded-xl px-5"
-                        isLoading={submitting}
                         disabled={submitting || !answerInput.trim()}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-[#2563EB] text-white transition-colors hover:bg-[#1D4ED8] disabled:bg-slate-200 disabled:text-slate-400"
                       >
-                        <span>Complete Registration</span>
                         <Send className="h-4 w-4" aria-hidden="true" />
-                      </Button>
+                        <span className="sr-only">
+                          {answers.length === 4 ? 'Complete Registration' : 'Submit Answer'}
+                        </span>
+                      </button>
                     </div>
                   </div>
-                ) : (
-                  <div className="flex flex-col gap-2 rounded-2xl border border-slate-200 bg-[#F8FAFC] p-2 transition-all focus-within:border-[#2563EB] focus-within:bg-white focus-within:ring-4 focus-within:ring-[#2563EB]/10 sm:flex-row sm:items-center">
-                    <input
-                      type={currentQuestion.inputType}
-                      value={answerInput}
-                      disabled={submitting}
-                      aria-label={currentQuestion.prompt}
-                      placeholder={currentQuestion.placeholder}
-                      onChange={(event) => {
-                        setAnswerInput(event.target.value);
-                        setError(null);
-                      }}
-                      className="flex-1 bg-transparent px-3.5 py-2 text-sm text-[#0B1B35] placeholder:text-slate-400 focus:outline-none"
-                    />
-                    <Button
-                      type="submit"
-                      variant="secondary"
-                      className="rounded-xl px-5"
-                      isLoading={submitting}
-                      disabled={submitting || !answerInput.trim()}
-                    >
-                      <span>Submit Answer</span>
-                      <Send className="h-4 w-4" aria-hidden="true" />
-                    </Button>
-                  </div>
-                )}
+                </form>
 
-                {currentQuestion.inputType !== 'textarea' && (
-                  <div className="flex items-center justify-between px-1 text-[11px] text-slate-400">
-                    <span>All five questions are mandatory.</span>
-                    <span className="font-mono text-[10px] uppercase tracking-wider">
-                      {progress}% Complete
-                    </span>
-                  </div>
-                )}
-              </form>
+                {/* BOTTOM TOPIC PILLS ROW MATCHING TEMPLATE */}
+                <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
+                  {FOOTER_TOPIC_PILLS.map((pill) => {
+                    const PillIcon = pill.icon;
+                    return (
+                      <span
+                        key={pill.label}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-slate-200/90 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-600 shadow-2xs sm:text-[13px]"
+                      >
+                        <PillIcon className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                        <span>{pill.label}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           )}
-        </div>
-      </main>
+        </main>
+      </div>
     </div>
   );
 };

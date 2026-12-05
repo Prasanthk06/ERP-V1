@@ -94,5 +94,6 @@ describe('Guest Onboarding & Support Concierge (/chat)', () => {
     expect(modeSpy).toHaveBeenCalledWith('guest-token-421', 'SCREEN_SHARE');
 
     expect(await screen.findByText(/Waiting for a Support Employee/i)).toBeInTheDocument();
+    expect(screen.getByText(/00:5[89]/)).toBeInTheDocument();
   });
 });

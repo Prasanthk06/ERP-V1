@@ -1,6 +1,6 @@
 import React from 'react';
 import { motion } from 'motion/react';
-import { ArrowRight, ArrowUpRight, Clock } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { ServiceCardVisual } from '@/components/services/ServiceCardVisual';
 import { useCardPerspective } from '@/hooks/useCardPerspective';
@@ -110,7 +110,7 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
       style={{ zIndex }}
       onClick={!isActive && opacity > 0 ? onSelect : undefined}
       className={cn(
-        'absolute left-1/2 top-1/2 -ml-[160px] -mt-[265px] w-[320px] sm:-ml-[195px] sm:-mt-[275px] sm:w-[390px] lg:-ml-[208px] lg:-mt-[280px] lg:w-[416px]',
+        'absolute left-1/2 top-1/2 -ml-[160px] -mt-[285px] w-[320px] sm:-ml-[200px] sm:-mt-[300px] sm:w-[400px] lg:-ml-[215px] lg:-mt-[305px] lg:w-[430px]',
         !isActive && opacity > 0 && 'cursor-pointer',
         opacity === 0 && 'pointer-events-none'
       )}
@@ -129,7 +129,7 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
             : undefined
         }
         className={cn(
-          'perspective-service-card relative flex min-h-[520px] flex-col justify-between rounded-[28px] border border-[#E5E7EB] bg-white p-6 sm:min-h-[550px] sm:p-7',
+          'perspective-service-card relative flex min-h-[560px] flex-col justify-between rounded-[28px] border border-[#E5E7EB] bg-white p-6 sm:min-h-[600px] sm:p-7',
           !isActive && 'perspective-service-card--inactive'
         )}
       >
@@ -165,7 +165,7 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
               ? { x: visualShiftX, y: visualShiftY }
               : undefined
           }
-          className="my-4"
+          className="my-3"
         >
           <ServiceCardVisual
             serviceId={service.id}
@@ -174,26 +174,47 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
           />
         </motion.div>
 
-        {/* Content Area: Title, Concise Description, Pricing & Timeline */}
+        {/* Content Area: Title, Full Description, Key Deliverables, Pricing & Timeline */}
         <div className="space-y-3">
           <div>
             <h3 className="font-display text-xl font-bold tracking-tight text-[#111827] sm:text-[1.35rem]">
               {service.name}
             </h3>
-            <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#6B7280] sm:text-sm">
+            <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563] sm:text-[13px]">
               {service.shortDescription}
             </p>
           </div>
 
-          <div className="flex items-end justify-between border-t border-[#E5E7EB] pt-3.5">
+          {service.keyFeatures.length > 0 && (
+            <ul className="space-y-1.5 rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 ring-1 ring-[#E5E7EB]/80">
+              {service.keyFeatures.slice(0, 3).map((feature) => (
+                <li
+                  key={feature}
+                  className="flex items-start gap-2 text-[11px] leading-snug text-[#1F2937] sm:text-xs"
+                >
+                  <Check
+                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2855FF]"
+                    aria-hidden="true"
+                  />
+                  <span>{feature}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <div className="flex items-end justify-between border-t border-[#E5E7EB] pt-3">
             <div>
-              <p className="font-display text-lg font-bold text-[#14243B] tabular-nums">
-                {formatCurrency(service.pricing.amount, service.pricing.currency)}
+              <p className="font-display text-base font-bold text-[#14243B] tabular-nums sm:text-lg">
+                {isQuoteOnly
+                  ? service.isPlaceholder
+                    ? 'Custom Scope Quote'
+                    : 'Zero Upfront Fee'
+                  : formatCurrency(service.pricing.amount, service.pricing.currency)}
               </p>
               <p className="text-[11px] text-[#6B7280]">{service.pricing.billingLabel}</p>
             </div>
-            <div className="flex items-center gap-1 text-[11px] font-medium text-[#6B7280]">
-              <Clock className="h-3.5 w-3.5 text-[#2855FF]" aria-hidden="true" />
+            <div className="flex items-center gap-1 text-right text-[11px] font-medium text-[#6B7280]">
+              <Clock className="h-3.5 w-3.5 shrink-0 text-[#2855FF]" aria-hidden="true" />
               <span>{service.estimatedTimeline}</span>
             </div>
           </div>

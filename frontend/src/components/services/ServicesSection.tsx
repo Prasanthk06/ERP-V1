@@ -1,6 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
+import { Check, Clock, ShieldCheck } from 'lucide-react';
 import { toast } from 'sonner';
 import { customerService } from '@/services/customer.service';
 import { ApiClientError } from '@/services/api';
@@ -57,6 +58,8 @@ export const ServicesSection: React.FC = () => {
   const { activeIndex, goTo, next, prev, reset, getRelativeOffset } = useCarousel({
     totalItems: filteredServices.length,
   });
+
+  const activeService = filteredServices[activeIndex] ?? filteredServices[0] ?? null;
 
   const handleSelectCategory = (category: string) => {
     setSelectedCategory(category);
@@ -139,6 +142,89 @@ export const ServicesSection: React.FC = () => {
                 onNext={next}
                 onSelectIndex={goTo}
               />
+
+              {activeService && (
+                <div
+                  aria-label={`${activeService.name} full service specification`}
+                  className="mt-10 rounded-[28px] border border-[#E5E7EB] bg-white p-6 shadow-sm sm:p-8 lg:p-10"
+                >
+                  <div className="flex flex-col justify-between gap-4 border-b border-[#E5E7EB] pb-6 lg:flex-row lg:items-center">
+                    <div className="max-w-3xl space-y-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="rounded-full bg-[#EEF2FF] px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#2855FF]">
+                          {activeService.category} Specification
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[#6B7280]">
+                          <Clock className="h-3.5 w-3.5 text-[#2855FF]" aria-hidden="true" />
+                          {activeService.estimatedTimeline}
+                        </span>
+                      </div>
+                      <p className="font-display text-xl font-bold text-[#14243B] sm:text-2xl">
+                        {activeService.name} — Detailed Scope
+                      </p>
+                      <p className="text-sm leading-relaxed text-[#4B5563]">
+                        {activeService.detailedDescription}
+                      </p>
+                    </div>
+
+                    <div className="shrink-0 rounded-2xl border border-[#E5E7EB] bg-[#F8FAFC] px-5 py-4 lg:min-w-[235px]">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-[#6B7280]">
+                        Billing &amp; Triage Model
+                      </p>
+                      <p className="mt-1 font-display text-lg font-bold text-[#14243B]">
+                        {activeService.pricing.amount === null
+                          ? activeService.isPlaceholder
+                            ? 'Custom Scope Quote'
+                            : 'Zero Upfront Fee'
+                          : `$${activeService.pricing.amount.toLocaleString('en-US')} ${activeService.pricing.currency}`}
+                      </p>
+                      <p className="text-xs text-[#6B7280]">{activeService.pricing.billingLabel}</p>
+                    </div>
+                  </div>
+
+                  <div className="mt-6 grid gap-6 md:grid-cols-2 lg:gap-10">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#14243B]">
+                        Technical Coverage &amp; Diagnostics
+                      </p>
+                      <ul className="mt-3.5 space-y-2.5">
+                        {activeService.keyFeatures.map((item) => (
+                          <li
+                            key={item}
+                            className="flex items-start gap-2.5 text-sm leading-relaxed text-[#1F2937]"
+                          >
+                            <Check
+                              className="mt-1 h-4 w-4 shrink-0 text-[#2855FF]"
+                              aria-hidden="true"
+                            />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#14243B]">
+                        Engagement Inclusions &amp; Safeguards
+                      </p>
+                      <ul className="mt-3.5 space-y-2.5">
+                        {activeService.inclusions.map((inc) => (
+                          <li
+                            key={inc}
+                            className="flex items-start gap-2.5 text-sm leading-relaxed text-[#1F2937]"
+                          >
+                            <ShieldCheck
+                              className="mt-1 h-4 w-4 shrink-0 text-[#14243B]"
+                              aria-hidden="true"
+                            />
+                            <span>{inc}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

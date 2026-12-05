@@ -231,7 +231,7 @@ export const ServiceCardVisual: React.FC<ServiceCardVisualProps> = ({
 
   return (
     <div
-      className="relative flex h-44 w-full items-center justify-center rounded-2xl bg-[#F5F5F7] sm:h-48"
+      className="relative flex h-32 w-full items-center justify-center rounded-2xl bg-[#F5F5F7] sm:h-36"
       aria-label={`${serviceName} visual sculpture`}
     >
       <svg

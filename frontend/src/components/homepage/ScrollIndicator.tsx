@@ -29,7 +29,7 @@ export const ScrollIndicator: React.FC<ScrollIndicatorProps> = ({ onScrollDown }
       <span
         aria-hidden="true"
         className={cn(
-          'h-12 w-px bg-gradient-to-b from-[#2855FF] via-white/40 to-transparent',
+          'h-8 w-px bg-gradient-to-b from-[#2855FF] via-white/40 to-transparent sm:h-10',
           !reducedMotion && 'animate-scroll-line'
         )}
       />

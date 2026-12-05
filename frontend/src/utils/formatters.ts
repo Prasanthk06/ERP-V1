@@ -2,7 +2,7 @@ import type { PaymentStatus, OnboardingStatus, ConversationStatus } from '@/type
 
 export function formatCurrency(amount: number | null, currency = 'USD'): string {
   if (amount === null || Number.isNaN(amount)) {
-    return 'Scope Quote (Pending)';
+    return 'Post-Diagnosis Quote';
   }
   return new Intl.NumberFormat('en-US', {
     style: 'currency',

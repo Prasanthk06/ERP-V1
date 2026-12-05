@@ -1,7 +1,6 @@
 import React, { Suspense, lazy, useRef } from 'react';
 import { ArchitecturalGrid } from '@/components/homepage/ArchitecturalGrid';
 import { HeroTypography } from '@/components/homepage/HeroTypography';
-import { CompanyInformation } from '@/components/homepage/CompanyInformation';
 import { ScrollIndicator } from '@/components/homepage/ScrollIndicator';
 import { StaticSculptureFallback } from '@/components/three/StaticSculptureFallback';
 import { useHeroAnimations } from '@/components/homepage/HeroAnimations';
@@ -48,12 +47,8 @@ export const HeroSection: React.FC<HeroSectionProps> = ({ onScrollToNextSection 
       <div className="h-20 shrink-0" aria-hidden="true" />
 
       {/* Minimalistic Service-First Hero Content */}
-      <div className="relative z-10 mx-auto my-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+      <div className="relative z-10 mx-auto my-auto w-full px-4 py-4 sm:px-[6%] lg:py-6">
         <HeroTypography />
-
-        <div className="mt-6 border-t border-white/10 pt-4">
-          <CompanyInformation />
-        </div>
       </div>
 
       {/* Bottom-Center Minimal Animated Scroll Indicator */}

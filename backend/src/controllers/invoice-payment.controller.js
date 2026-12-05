@@ -27,6 +27,11 @@ import {
     sendPaymentConfirmationEmail
 } from "../services/payment-email.service.js";
 
+import {
+    sendSlackNotification,
+    escapeSlackText
+} from "../services/slack.service.js";
+
 // ==================== SANDBOX SAFETY ====================
 
 function requireSandbox() {
@@ -675,6 +680,162 @@ export const captureInvoicePayment = asyncHandler(
                 return true;
 
             });
+
+        
+            
+            // ==================== SLACK PAYMENT NOTIFICATION ====================
+
+            if (newlyCompleted) {
+
+                try {
+
+                    const notificationInvoice =
+                        await prisma.invoice.findUnique({
+
+                            where: {
+                                id: invoice.id
+                            },
+
+                            include: {
+
+                                supportSession: {
+
+                                    select: {
+
+                                        id: true,
+
+                                        category: true,
+
+                                        customer: {
+
+                                            select: {
+                                                customerNumber: true
+                                            }
+
+                                        },
+
+                                        agent: {
+
+                                            select: {
+                                                id: true,
+                                                name: true
+                                            }
+
+                                        },
+
+                                        superTechnician: {
+
+                                            select: {
+                                                id: true,
+                                                name: true
+                                            }
+
+                                        }
+
+                                    }
+
+                                }
+
+                            }
+
+                        });
+
+                    const supportSession =
+                        notificationInvoice?.supportSession;
+
+                    const customerNumber =
+                        supportSession?.customer?.customerNumber
+                        ?? "Unavailable";
+
+                    const agentName = escapeSlackText(
+                        supportSession?.agent?.name
+                        || "Not assigned"
+                    );
+
+                    const superTechnicianName = escapeSlackText(
+                        supportSession?.superTechnician?.name
+                        || "Not assigned"
+                    );
+
+                    const slackMessage = [
+
+                        ":white_check_mark: *Payment Successfully Received*",
+
+                        "",
+
+                        "*CUSTOMER DETAILS*",
+
+                        `*Customer ID:* ${customerNumber}`,
+
+                        `*Service:* ${supportSession?.category || "Unavailable"}`,
+
+                        `*Session ID:* ${supportSession?.id || "Unavailable"}`,
+
+                        "",
+
+                        "*EMPLOYEE DETAILS*",
+
+                        `*Assigned Employee:* ${agentName}`,
+
+                        `*Super Technician:* ${superTechnicianName}`,
+
+                        "",
+
+                        "*PAYMENT DETAILS*",
+
+                        `*Invoice Number:* ${invoice.invoiceNumber}`,
+
+                        `*Amount Received:* ${invoice.totalAmount.toFixed(2)} ${invoice.currency}`,
+
+                        `*Billing Country:* ${invoice.billingCountry}`,
+
+                        "*Payment Method:* PayPal",
+
+                        `*Capture Reference:* ${capture.id}`,
+
+                        "*Payment Status:* Verified & Completed",
+
+                        "*Invoice Status:* PAID",
+
+                        `*Payment Time (UTC):* ${paidAt.toISOString()}`,
+
+                        "*Environment:* SANDBOX",
+
+                        "",
+
+                        "_Lin & S ERP — Payment Operations_"
+
+                    ].join("\n");
+
+                    void sendSlackNotification(
+
+                        slackMessage,
+
+                        "PAYMENT"
+
+                    ).catch(() => {
+
+                        console.error(
+                            "[Slack] Unexpected payment notification failure."
+                        );
+
+                    });
+
+                } catch (error) {
+
+                    console.error(
+
+                        "[Slack] Unable to prepare payment notification:",
+
+                        error.code || "SLACK_NOTIFICATION_FAILED"
+
+                    );
+
+                }
+
+            }
+
+
 
         // ==================== PAYMENT CONFIRMATION EMAIL ====================
 

@@ -9,6 +9,11 @@ import {
     sessionOverviewSelect,
 } from "../services/dispatch.service.js";
 
+import {
+    sendSlackNotification,
+    escapeSlackText
+} from "../services/slack.service.js";
+
 const createStaffSchema = z.object({
     name: z.string().trim().min(2).max(100),
     email: z.string().trim().email(),
@@ -181,6 +186,9 @@ export const updateStaffAccountStatus = asyncHandler(async (req, res) => {
 
 // ==================== ADMIN MANUAL DISPATCH ====================
 
+
+// ==================== ADMIN MANUAL DISPATCH ====================
+
 export const assignSupportSession = asyncHandler(
     async (req, res) => {
 
@@ -215,7 +223,17 @@ export const assignSupportSession = asyncHandler(
 
         }
 
-        const session = await assignSessionManually({
+        // ==================== ASSIGN SESSION ====================
+
+        const {
+
+            session,
+
+            employeeNewlyAssigned,
+
+            superTechnicianNewlyAssigned
+
+        } = await assignSessionManually({
 
             sessionId: req.params.id,
 
@@ -224,6 +242,174 @@ export const assignSupportSession = asyncHandler(
             superTechnicianId
 
         });
+
+        // ==================== SLACK NOTIFICATIONS ====================
+
+        try {
+
+            const customerNumber =
+                session.customer?.customerNumber ??
+                "Unavailable";
+
+            const employeeName = escapeSlackText(
+                session.agent?.name || "Not assigned"
+            );
+
+            const superTechnicianName = escapeSlackText(
+                session.superTechnician?.name ||
+                "Not assigned"
+            );
+
+            const adminName = escapeSlackText(
+                req.user?.name || "Administrator"
+            );
+
+            const serviceLabels = {
+
+                PRINTER: "Printer Support",
+
+                SERVER: "Server Support",
+
+                WIFI: "Wi-Fi Support"
+
+            };
+
+            const modeLabels = {
+
+                VOICE: "Voice Assistance",
+
+                SCREEN_SHARE: "Screen Sharing",
+
+                REMOTE_ACCESS: "Remote Assistance"
+
+            };
+
+            const serviceName =
+                serviceLabels[session.category] ||
+                session.category;
+
+            const assistanceMode =
+                modeLabels[session.mode] ||
+                session.mode;
+
+            // ==================== EMPLOYEE ASSIGNED ====================
+
+            if (employeeNewlyAssigned) {
+
+                const employeeMessage = [
+
+                    ":technologist: *Employee Successfully Assigned*",
+
+                    "",
+
+                    "*CUSTOMER DETAILS*",
+
+                    `*Customer ID:* ${customerNumber}`,
+
+                    `*Session ID:* ${session.id}`,
+
+                    `*Service:* ${serviceName}`,
+
+                    `*Assistance Mode:* ${assistanceMode}`,
+
+                    "",
+
+                    "*ASSIGNMENT DETAILS*",
+
+                    `*Assigned Employee:* ${employeeName}`,
+
+                    `*Employee ID:* ${session.agentId}`,
+
+                    `*Assigned By:* ${adminName}`,
+
+                    `*Session Status:* ${session.status}`,
+
+                    `*Assigned At (UTC):* ${session.assignedAt?.toISOString() || new Date().toISOString()}`,
+
+                    "",
+
+                    "_Lin & S ERP — Employee Dispatch_"
+
+                ].join("\n");
+
+                void sendSlackNotification(
+                    employeeMessage,
+                    "ERP"
+                ).catch(() => {
+
+                    console.error(
+                        "[Slack] Employee assignment notification failed."
+                    );
+
+                });
+
+            }
+
+            // ==================== SUPER TECHNICIAN ASSIGNED ====================
+
+            if (superTechnicianNewlyAssigned) {
+
+                const escalationMessage = [
+
+                    ":rotating_light: *Support Session Escalated*",
+
+                    "",
+
+                    "*CUSTOMER DETAILS*",
+
+                    `*Customer ID:* ${customerNumber}`,
+
+                    `*Session ID:* ${session.id}`,
+
+                    `*Service:* ${serviceName}`,
+
+                    `*Assistance Mode:* ${assistanceMode}`,
+
+                    "",
+
+                    "*ESCALATION DETAILS*",
+
+                    `*Assigned Employee:* ${employeeName}`,
+
+                    `*Super Technician:* ${superTechnicianName}`,
+
+                    `*Super Technician ID:* ${session.superTechnicianId}`,
+
+                    `*Escalated By:* ${adminName}`,
+
+                    `*Session Status:* ${session.status}`,
+
+                    `*Escalated At (UTC):* ${session.escalatedAt?.toISOString() || new Date().toISOString()}`,
+
+                    "",
+
+                    "_Lin & S ERP — Technical Escalation_"
+
+                ].join("\n");
+
+                void sendSlackNotification(
+                    escalationMessage,
+                    "ERP"
+                ).catch(() => {
+
+                    console.error(
+                        "[Slack] Escalation notification failed."
+                    );
+
+                });
+
+            }
+
+        } catch (error) {
+
+            console.error(
+                "[Slack] Unable to prepare assignment notification:",
+                error.code || "SLACK_NOTIFICATION_FAILED"
+            );
+
+        }
+
+        // ==================== FINAL RESPONSE ====================
 
         res.status(200).json({
 
@@ -238,6 +424,7 @@ export const assignSupportSession = asyncHandler(
 
     }
 );
+
 
 // ==================== CRM RESOURCES ====================
 

@@ -1,3 +1,4 @@
+
 import crypto from "node:crypto";
 
 import prisma from "../config/prisma.js";
@@ -5,6 +6,24 @@ import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 import { questions } from "../config/questions.js";
+
+import {
+    sendSlackNotification
+} from "../services/slack.service.js";
+
+// ==================== SLACK HELPER ====================
+
+function notifySlack(message) {
+
+    void sendSlackNotification(message).catch(() => {
+
+        console.error(
+            "[Slack] Unexpected notification failure."
+        );
+
+    });
+
+}
 
 // ==================== GET QUESTIONS ====================
 
@@ -71,8 +90,8 @@ export const createGuestCustomer = asyncHandler(
 
                 });
 
-                // All new requests remain pending
-                // until manually assigned by Admin.
+                // All requests remain pending until
+                // manually assigned by Admin.
 
                 const session = await tx.supportSession.create({
 
@@ -94,6 +113,24 @@ export const createGuestCustomer = asyncHandler(
 
             }
         );
+
+        // ==================== SLACK NOTIFICATION ====================
+
+        notifySlack(
+            [
+                ":bust_in_silhouette: *New Customer Registered*",
+                "",
+                `*Customer ID:* ${result.customer.customerNumber}`,
+                `*Service:* ${result.session.category}`,
+                "*Status:* Registration completed",
+                "*Next Step:* Awaiting assistance mode selection",
+                `*Time:* ${new Date().toISOString()}`,
+                "",
+                "_Lin & S ERP — Customer Onboarding_"
+            ].join("\n")
+        );
+
+        // ==================== RESPONSE ====================
 
         res.status(201).json({
 
@@ -136,9 +173,13 @@ export const selectSupportMode = asyncHandler(
 
         const { mode } = req.body;
 
+        // Only the first successful mode selection
+        // should generate a new support request alert.
+
         const updated = await prisma.supportSession.updateMany({
 
             where: {
+
                 id: req.guestSession.id,
 
                 status: "PENDING",
@@ -147,9 +188,12 @@ export const selectSupportMode = asyncHandler(
 
                 superTechnicianId: null,
 
+                mode: null,
+
                 guestTokenExpiresAt: {
                     gt: new Date()
                 }
+
             },
 
             data: {
@@ -158,17 +202,7 @@ export const selectSupportMode = asyncHandler(
 
         });
 
-        if (updated.count === 0) {
-
-            throw new ApiError(
-                409,
-                "Support mode cannot be changed"
-            );
-
-        }
-
-        // No automatic round-robin assignment.
-        // The request waits for manual Admin dispatch.
+        // Retrieve the current support session.
 
         const session = await prisma.supportSession.findUnique({
 
@@ -177,9 +211,22 @@ export const selectSupportMode = asyncHandler(
             },
 
             select: {
+
                 id: true,
+
                 mode: true,
+
+                category: true,
+
                 status: true,
+
+                guestTokenExpiresAt: true,
+
+                customer: {
+                    select: {
+                        customerNumber: true
+                    }
+                },
 
                 agent: {
                     select: {
@@ -187,9 +234,83 @@ export const selectSupportMode = asyncHandler(
                         name: true
                     }
                 }
+
             }
 
         });
+
+        if (!session) {
+
+            throw new ApiError(
+                404,
+                "Support session not found"
+            );
+
+        }
+
+        // Allow a retry of the same mode selection
+        // without sending duplicate notifications.
+
+        if (updated.count === 0) {
+
+            const isValidRetry =
+                session.mode === mode &&
+                ["PENDING", "ACTIVE"].includes(session.status) &&
+                session.guestTokenExpiresAt &&
+                session.guestTokenExpiresAt > new Date();
+
+            if (!isValidRetry) {
+
+                throw new ApiError(
+                    409,
+                    "Support mode cannot be changed"
+                );
+
+            }
+
+        }
+
+        // ==================== SLACK NOTIFICATION ====================
+
+        // Send only when the first mode selection succeeds.
+
+        if (updated.count === 1) {
+
+            const modeLabels = {
+
+                VOICE: "Voice Assistance",
+
+                SCREEN_SHARE: "Screen Sharing",
+
+                REMOTE_ACCESS: "Remote Assistance"
+
+            };
+
+            notifySlack(
+                [
+                    ":rotating_light: *New Technical Support Request*",
+                    "",
+                    `*Customer ID:* ${session.customer.customerNumber}`,
+                    `*Session ID:* ${session.id}`,
+                    `*Service:* ${session.category}`,
+                    `*Assistance Mode:* ${modeLabels[session.mode] || session.mode}`,
+                    `*Status:* ${session.status === "PENDING"
+                        ? "Awaiting Admin Assignment"
+                        : session.status}`,
+                    `*Time:* ${new Date().toISOString()}`,
+                    "",
+                    session.status === "PENDING"
+                        ? "*Action Required:* Open the ERP Admin Dashboard and assign an available employee."
+                        : "Check the ERP Admin Dashboard for the current assignment.",
+                    "",
+                    "_Lin & S ERP — Support Operations_"
+                ].join("\n")
+            );
+
+        }
+
+        // No automatic round-robin assignment.
+        // Requests wait for manual Admin dispatch.
 
         res.status(200).json({
 

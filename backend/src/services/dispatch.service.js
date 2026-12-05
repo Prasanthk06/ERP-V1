@@ -1,9 +1,9 @@
+
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 
-/**
- * Shared customer projection for internal staff endpoints.
- */
+// ==================== CUSTOMER PROJECTION ====================
+
 export const customerPublicSelect = {
     id: true,
     customerNumber: true,
@@ -12,10 +12,10 @@ export const customerPublicSelect = {
     phone: true,
 };
 
-/**
- * Shared session projection for Agent, Admin, and Super Technician portals.
- */
+// ==================== SESSION PROJECTION ====================
+
 export const sessionOverviewSelect = {
+
     id: true,
     category: true,
     issue: true,
@@ -28,9 +28,11 @@ export const sessionOverviewSelect = {
     escalatedAt: true,
     closedAt: true,
     createdAt: true,
+
     customer: {
         select: customerPublicSelect,
     },
+
     agent: {
         select: {
             id: true,
@@ -39,6 +41,7 @@ export const sessionOverviewSelect = {
             role: true,
         },
     },
+
     superTechnician: {
         select: {
             id: true,
@@ -47,19 +50,25 @@ export const sessionOverviewSelect = {
             role: true,
         },
     },
+
 };
 
-/**
- * Lists all Technicians (AGENT) and Super Technicians with live capacity telemetry.
- */
+// ==================== TECHNICIAN ROSTER ====================
+
 export async function getTechnicianRoster(client = prisma) {
+
     const staff = await client.user.findMany({
+
         where: {
+
             role: {
                 in: ["AGENT", "SUPER_TECHNICIAN"],
             },
+
         },
+
         select: {
+
             id: true,
             name: true,
             email: true,
@@ -68,62 +77,116 @@ export async function getTechnicianRoster(client = prisma) {
             maxConcurrentCalls: true,
             lastAssignedAt: true,
             createdAt: true,
+
             assignedSupport: {
-                where: { status: "ACTIVE" },
-                select: { id: true },
+
+                where: {
+                    status: "ACTIVE"
+                },
+
+                select: {
+                    id: true
+                },
+
             },
+
             escalatedSupport: {
-                where: { status: "ACTIVE" },
-                select: { id: true },
+
+                where: {
+                    status: "ACTIVE"
+                },
+
+                select: {
+                    id: true
+                },
+
             },
+
         },
-        orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+
+        orderBy: [
+            { role: "asc" },
+            { createdAt: "asc" }
+        ],
+
     });
 
     return staff.map((member) => {
+
         const activeCallCount =
             member.role === "SUPER_TECHNICIAN"
                 ? member.escalatedSupport.length
                 : member.assignedSupport.length;
 
         let availability = "AVAILABLE";
+
         if (!member.active) {
+
             availability = "INACTIVE";
-        } else if (activeCallCount >= member.maxConcurrentCalls) {
+
+        } else if (
+            activeCallCount >= member.maxConcurrentCalls
+        ) {
+
             availability = "FULL";
+
         } else if (activeCallCount > 0) {
+
             availability = "BUSY";
+
         }
 
         return {
+
             id: member.id,
+
             name: member.name,
+
             email: member.email,
+
             role: member.role,
+
             active: member.active,
-            maxConcurrentCalls: member.maxConcurrentCalls,
+
+            maxConcurrentCalls:
+                member.maxConcurrentCalls,
+
             activeCallCount,
-            lastAssignedAt: member.lastAssignedAt,
+
+            lastAssignedAt:
+                member.lastAssignedAt,
+
             availability,
+
         };
+
     });
+
 }
 
 // ==================== ADMIN MANUAL ASSIGNMENT ====================
 
 export async function assignSessionManually({
+
     sessionId,
+
     agentId,
+
     superTechnicianId
+
 }) {
 
     const maxRetries = 3;
 
-    for (let attempt = 0; attempt < maxRetries; attempt++) {
+    for (
+        let attempt = 0;
+        attempt < maxRetries;
+        attempt++
+    ) {
 
         try {
 
-            return await prisma.$transaction(
+            const result = await prisma.$transaction(
 
                 async (tx) => {
 
@@ -139,12 +202,19 @@ export async function assignSessionManually({
                             },
 
                             select: {
+
                                 id: true,
+
                                 status: true,
+
                                 mode: true,
+
                                 agentId: true,
+
                                 superTechnicianId: true,
+
                                 guestTokenExpiresAt: true
+
                             }
 
                         });
@@ -192,9 +262,13 @@ export async function assignSessionManually({
                             await tx.user.findFirst({
 
                                 where: {
+
                                     id: agentId,
+
                                     role: "AGENT",
+
                                     active: true
+
                                 },
 
                                 select: {
@@ -206,11 +280,13 @@ export async function assignSessionManually({
                                     assignedSupport: {
 
                                         where: {
+
                                             status: "ACTIVE",
 
                                             id: {
                                                 not: sessionId
                                             }
+
                                         },
 
                                         select: {
@@ -279,9 +355,7 @@ export async function assignSessionManually({
 
                     // ==================== SUPER TECHNICIAN ====================
 
-                    if (
-                        superTechnicianId !== undefined
-                    ) {
+                    if (superTechnicianId !== undefined) {
 
                         if (
                             !agentId &&
@@ -396,6 +470,8 @@ export async function assignSessionManually({
 
                     }
 
+                    // ==================== VALIDATE UPDATE ====================
+
                     if (
                         Object.keys(updateData).length === 0
                     ) {
@@ -442,15 +518,65 @@ export async function assignSessionManually({
 
                     }
 
-                    return tx.supportSession.findUnique({
+                    // ==================== GET UPDATED SESSION ====================
 
-                        where: {
-                            id: sessionId
-                        },
+                    const session =
+                        await tx.supportSession.findUnique({
 
-                        select: sessionOverviewSelect
+                            where: {
+                                id: sessionId
+                            },
 
-                    });
+                            select: sessionOverviewSelect
+
+                        });
+
+                    if (!session) {
+
+                        throw new ApiError(
+                            404,
+                            "Updated support session not found"
+                        );
+
+                    }
+
+                    // ==================== NOTIFICATION FLAGS ====================
+
+                    // Identify whether a new employee has
+                    // actually been assigned to this session.
+
+                    const employeeNewlyAssigned = Boolean(
+
+                        session.agentId &&
+
+                        existing.agentId !== session.agentId
+
+                    );
+
+                    // Identify whether a new Super Technician
+                    // has actually been assigned.
+
+                    const superTechnicianNewlyAssigned = Boolean(
+
+                        session.superTechnicianId &&
+
+                        existing.superTechnicianId !==
+                            session.superTechnicianId
+
+                    );
+
+                    // These flags allow the Admin controller
+                    // to prevent duplicate Slack notifications.
+
+                    return {
+
+                        session,
+
+                        employeeNewlyAssigned,
+
+                        superTechnicianNewlyAssigned
+
+                    };
 
                 },
 
@@ -460,14 +586,20 @@ export async function assignSessionManually({
 
             );
 
+            // Return only after the transaction succeeds.
+
+            return result;
+
         } catch (error) {
 
-            // Retry concurrent transaction conflicts.
+            // ==================== TRANSACTION RETRY ====================
 
             if (error.code === "P2034") {
 
                 if (attempt < maxRetries - 1) {
+
                     continue;
+
                 }
 
                 throw new ApiError(

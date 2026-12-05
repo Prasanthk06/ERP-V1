@@ -17,11 +17,15 @@ export interface VerifiedPaymentStatusResponse {
   serviceName: string;
   customerId: string;
   customerName: string;
+  customerEmail?: string;
   companyName: string;
   paymentProvider: OrderRecord['paymentProvider'];
   paymentStatus: PaymentStatus;
+  subtotal?: number;
+  taxAmount?: number;
   finalPayableAmount: number;
   currency: string;
+  createdAt?: string;
   verifiedAt: string;
   onboardingSessionId?: string;
   failureReason?: string;
@@ -146,11 +150,15 @@ export const paymentService = {
         serviceName: order.serviceName,
         customerId: order.customerId,
         customerName: order.customerName,
+        customerEmail: order.customerEmail,
         companyName: order.companyName,
         paymentProvider: order.paymentProvider,
         paymentStatus: order.paymentStatus,
+        subtotal: order.subtotal,
+        taxAmount: order.taxAmount,
         finalPayableAmount: order.finalPayableAmount,
         currency: order.currency,
+        createdAt: order.createdAt,
         verifiedAt: new Date().toISOString(),
         onboardingSessionId: order.onboardingSessionId,
       };
@@ -182,11 +190,15 @@ export const paymentService = {
         serviceName: order.serviceName,
         customerId: order.customerId,
         customerName: order.customerName,
+        customerEmail: order.customerEmail,
         companyName: order.companyName,
         paymentProvider: order.paymentProvider,
         paymentStatus: order.paymentStatus,
+        subtotal: order.subtotal,
+        taxAmount: order.taxAmount,
         finalPayableAmount: order.finalPayableAmount,
         currency: order.currency,
+        createdAt: order.createdAt,
         verifiedAt: order.updatedAt,
         onboardingSessionId: order.onboardingSessionId,
       };

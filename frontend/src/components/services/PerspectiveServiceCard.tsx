@@ -227,7 +227,7 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
                 if (isActive) onRequestQuote(service);
               }}
             >
-              Request Quote
+              Request {!service.isPlaceholder ? 'Support' : 'Quote'}
               <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           ) : (

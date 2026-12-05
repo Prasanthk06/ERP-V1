@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion, useScroll, useSpring } from 'motion/react';
+import { BrandLogo } from '@/components/common/BrandLogo';
 import { NavigationOverlay } from '@/components/homepage/NavigationOverlay';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
-import { siteConfig } from '@/config/site.config';
 import { cn } from '@/utils/cn';
 
 export const AboutNavbar: React.FC = () => {
@@ -71,34 +71,10 @@ export const AboutNavbar: React.FC = () => {
 
             <Link
               to="/"
-              className="inline-flex items-center gap-2.5 rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF]"
+              className="inline-flex items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF]"
               aria-label="Lin and S Corporation Home"
             >
-              <svg
-                width="28"
-                height="28"
-                viewBox="0 0 32 32"
-                fill="none"
-                xmlns="http://www.w3.org/2000/svg"
-                aria-hidden="true"
-                className="shrink-0"
-              >
-                <path d="M7 6V25H16" stroke="#14243B" strokeWidth="2.2" strokeLinecap="square" />
-                <path
-                  d="M24 10.5C24 8.567 22.433 7 20.5 7H17.5C15.567 7 14 8.567 14 10.5C14 12.433 15.567 14 17.5 14H20.5C22.433 14 24 15.567 24 17.5V19.5C24 21.433 22.433 23 20.5 23H14"
-                  stroke="#2855FF"
-                  strokeWidth="2.2"
-                  strokeLinecap="square"
-                />
-              </svg>
-              <div className="flex flex-col leading-none">
-                <span className="font-editorial-sans text-sm font-semibold tracking-[0.12em] text-[#14243B] uppercase">
-                  Lin &amp; S
-                </span>
-                <span className="mt-0.5 text-[9px] font-medium tracking-[0.26em] text-[#64748B] uppercase">
-                  {siteConfig.companyName.replace('Lin and S ', '')}
-                </span>
-              </div>
+              <BrandLogo variant="dark" compact />
             </Link>
           </div>
 
@@ -127,7 +103,7 @@ export const AboutNavbar: React.FC = () => {
           </nav>
 
           <Link
-            to="/#contact"
+            to="/chat"
             className="rounded-full border border-[#14243B] bg-[#14243B] px-5 py-2.5 text-[10px] font-semibold uppercase tracking-[0.18em] text-white transition-all duration-200 hover:border-[#2855FF] hover:bg-[#2855FF]"
           >
             Let&apos;s Talk

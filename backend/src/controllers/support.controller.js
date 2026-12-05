@@ -1,127 +1,96 @@
-
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
-// ==================== CUSTOMER DETAILS ====================
+import {
+    sessionOverviewSelect
+} from "../services/dispatch.service.js";
 
-const customerSelect = {
-    id: true,
-    customerNumber: true,
-    name: true,
-    email: true,
-    phone: true
-};
+// ==================== SESSION ACCESS CONTROL ====================
 
-// ==================== GET PENDING SESSIONS ====================
+function sessionAccessWhere(user, sessionId) {
+
+    if (user.role === "ADMIN") {
+
+        return {
+            id: sessionId
+        };
+
+    }
+
+    if (user.role === "AGENT") {
+
+        return {
+            id: sessionId,
+            agentId: user.id
+        };
+
+    }
+
+    if (user.role === "SUPER_TECHNICIAN") {
+
+        return {
+            id: sessionId,
+            superTechnicianId: user.id
+        };
+
+    }
+
+    throw new ApiError(403, "Access denied");
+
+}
+
+// ==================== ADMIN PENDING SUPPORT QUEUE ====================
 
 export const getPendingSessions = asyncHandler(
     async (req, res) => {
 
-        const sessions = await prisma.supportSession.findMany({
+        if (req.user.role !== "ADMIN") {
 
-            where: {
-                status: "PENDING",
-                agentId: null,
-                mode: {
-                    not: null
-                },
-                guestTokenExpiresAt: {
-                    gt: new Date()
-                }
-            },
-
-            include: {
-                customer: {
-                    select: {
-                        customerNumber: true
-                    }
-                }
-            },
-
-            orderBy: {
-                createdAt: "asc"
-            },
-
-            take: 100
-
-        });
-
-        // Do not expose guest token hashes in API responses
-
-        const safeSessions = sessions.map(({
-            guestTokenHash,
-            guestTokenExpiresAt,
-            ...session
-        }) => session);
-
-        res.status(200).json({
-            success: true,
-            data: safeSessions
-        });
-
-    }
-);
-
-// ==================== ACCEPT SESSION ====================
-
-export const acceptSession = asyncHandler(
-    async (req, res) => {
-
-        const updated = await prisma.supportSession.updateMany({
-
-            where: {
-                id: req.params.id,
-                status: "PENDING",
-                agentId: null,
-                mode: {
-                    not: null
-                },
-                guestTokenExpiresAt: {
-                    gt: new Date()
-                }
-            },
-
-            data: {
-                agentId: req.user.id,
-                status: "ACTIVE",
-                assignedAt: new Date()
-            }
-
-        });
-
-        if (updated.count === 0) {
             throw new ApiError(
-                409,
-                "Session unavailable or already assigned"
+                403,
+                "Only administrators can access the support queue"
             );
+
         }
 
-        const session = await prisma.supportSession.findUnique({
+        const sessions =
+            await prisma.supportSession.findMany({
 
-            where: {
-                id: req.params.id
-            },
+                where: {
 
-            select: {
-                id: true,
-                category: true,
-                issue: true,
-                mode: true,
-                status: true,
-                assignedAt: true,
+                    status: "PENDING",
 
-                customer: {
-                    select: customerSelect
-                }
-            }
+                    agentId: null,
 
-        });
+                    superTechnicianId: null,
+
+                    mode: {
+                        not: null
+                    },
+
+                    guestTokenExpiresAt: {
+                        gt: new Date()
+                    }
+
+                },
+
+                select: sessionOverviewSelect,
+
+                orderBy: {
+                    createdAt: "asc"
+                },
+
+                take: 100
+
+            });
 
         res.status(200).json({
+
             success: true,
-            message: "Support session accepted",
-            data: session
+
+            data: sessions
+
         });
 
     }
@@ -132,38 +101,72 @@ export const acceptSession = asyncHandler(
 export const getAssignedSessions = asyncHandler(
     async (req, res) => {
 
-        const sessions = await prisma.supportSession.findMany({
+        const statusFilter = {
 
-            where: {
+            status: {
+                in: ["ACTIVE", "CLOSED"]
+            }
+
+        };
+
+        let where;
+
+        if (req.user.role === "ADMIN") {
+
+            where = statusFilter;
+
+        } else if (req.user.role === "AGENT") {
+
+            where = {
+
+                ...statusFilter,
+
                 agentId: req.user.id
-            },
 
-            select: {
-                id: true,
-                category: true,
-                issue: true,
-                diagnosis: true,
-                mode: true,
-                status: true,
-                assignedAt: true,
-                closedAt: true,
+            };
 
-                customer: {
-                    select: customerSelect
-                }
-            },
+        } else if (
+            req.user.role === "SUPER_TECHNICIAN"
+        ) {
 
-            orderBy: {
-                createdAt: "desc"
-            },
+            where = {
 
-            take: 100
+                ...statusFilter,
 
-        });
+                superTechnicianId: req.user.id
+
+            };
+
+        } else {
+
+            throw new ApiError(
+                403,
+                "Access denied"
+            );
+
+        }
+
+        const sessions =
+            await prisma.supportSession.findMany({
+
+                where,
+
+                select: sessionOverviewSelect,
+
+                orderBy: {
+                    createdAt: "desc"
+                },
+
+                take: 150
+
+            });
 
         res.status(200).json({
+
             success: true,
+
             data: sessions
+
         });
 
     }
@@ -174,51 +177,51 @@ export const getAssignedSessions = asyncHandler(
 export const getSessionDetails = asyncHandler(
     async (req, res) => {
 
-        const session = await prisma.supportSession.findFirst({
+        const session =
+            await prisma.supportSession.findFirst({
 
-            where: {
-                id: req.params.id,
-                agentId: req.user.id
-            },
+                where: sessionAccessWhere(
+                    req.user,
+                    req.params.id
+                ),
 
-            select: {
-                id: true,
-                category: true,
-                issue: true,
-                diagnosis: true,
-                mode: true,
-                status: true,
-                assignedAt: true,
-                closedAt: true,
-                createdAt: true,
+                select: {
 
-                customer: {
-                    select: customerSelect
-                },
+                    ...sessionOverviewSelect,
 
-                invoices: true
-            }
+                    invoices: true
 
-        });
+                }
+
+            });
 
         if (!session) {
+
             throw new ApiError(
                 404,
-                "Support session not found"
+                "Support session not found or access denied"
             );
+
         }
 
-        const safeInvoices = session.invoices.map(({
-            publicTokenHash,
-            ...invoice
-        }) => invoice);
+        // Never expose private invoice token hashes.
+
+        const safeInvoices = session.invoices.map(
+            ({ publicTokenHash, ...invoice }) => invoice
+        );
 
         res.status(200).json({
+
             success: true,
+
             data: {
+
                 ...session,
+
                 invoices: safeInvoices
+
             }
+
         });
 
     }
@@ -231,183 +234,226 @@ export const updateDiagnosis = asyncHandler(
 
         const { diagnosis } = req.body;
 
-        const updated = await prisma.supportSession.updateMany({
+        const updated =
+            await prisma.supportSession.updateMany({
 
-            where: {
-                id: req.params.id,
-                agentId: req.user.id,
-                status: "ACTIVE"
-            },
+                where: {
 
-            data: {
-                diagnosis
-            }
+                    ...sessionAccessWhere(
+                        req.user,
+                        req.params.id
+                    ),
 
-        });
+                    status: "ACTIVE"
+
+                },
+
+                data: {
+                    diagnosis
+                }
+
+            });
 
         if (updated.count === 0) {
+
             throw new ApiError(
                 404,
-                "Active support session not found"
+                "Active support session not found or access denied"
             );
+
         }
 
         res.status(200).json({
+
             success: true,
+
             message: "Diagnosis recorded successfully",
+
             data: {
+
                 sessionId: req.params.id,
+
                 diagnosis
+
             }
+
         });
 
     }
 );
 
-// ==================== CLOSE SESSION ====================
-
-// ==================== CLOSE SESSION ====================
+// ==================== COMPLETE SUPPORT SESSION ====================
 
 export const closeSession = asyncHandler(
     async (req, res) => {
 
+        const accessWhere = {
+
+            ...sessionAccessWhere(
+                req.user,
+                req.params.id
+            ),
+
+            status: "ACTIVE"
+
+        };
+
         const session = await prisma.$transaction(
+
             async (tx) => {
 
-                // Verify session ownership and active status
+                // ==================== VERIFY SESSION ====================
 
                 const existingSession =
                     await tx.supportSession.findFirst({
 
-                        where: {
-                            id: req.params.id,
-                            agentId: req.user.id,
-                            status: "ACTIVE"
-                        },
+                        where: accessWhere,
 
                         select: {
+
                             id: true,
+
                             diagnosis: true,
 
                             invoices: {
+
                                 select: {
+
                                     id: true,
+
                                     invoiceNumber: true,
+
                                     status: true,
+
                                     paidAt: true
+
                                 }
+
                             }
+
                         }
 
                     });
 
                 if (!existingSession) {
+
                     throw new ApiError(
                         409,
-                        "Active support session not found"
+                        "Active support session not found or access denied"
                     );
+
                 }
 
-                // Ensure diagnosis is recorded
+                // ==================== VERIFY DIAGNOSIS ====================
 
                 if (!existingSession.diagnosis?.trim()) {
+
                     throw new ApiError(
                         400,
                         "Record the technical diagnosis before closing the session"
                     );
+
                 }
 
-                // Exclude cancelled invoices
+                // ==================== VERIFY INVOICES ====================
 
                 const validInvoices =
                     existingSession.invoices.filter(
-                        invoice => invoice.status !== "CANCELLED"
+
+                        invoice =>
+                            invoice.status !== "CANCELLED"
+
                     );
 
-                // Ensure an invoice has been generated
-
                 if (validInvoices.length === 0) {
+
                     throw new ApiError(
                         400,
                         "Generate an invoice before closing the session"
                     );
+
                 }
 
-                // Ensure all valid invoices are paid
+                // ==================== VERIFY PAYMENT ====================
 
-                const allInvoicesPaid = validInvoices.every(
-                    invoice =>
-                        invoice.status === "PAID" &&
-                        invoice.paidAt !== null
-                );
+                const allInvoicesPaid =
+                    validInvoices.every(
+
+                        invoice =>
+
+                            invoice.status === "PAID" &&
+
+                            invoice.paidAt !== null
+
+                    );
 
                 if (!allInvoicesPaid) {
+
                     throw new ApiError(
                         409,
                         "Payment must be completed before closing the session"
                     );
+
                 }
 
-                // Close the support session
+                // ==================== CLOSE SESSION ====================
 
                 const updated =
                     await tx.supportSession.updateMany({
 
-                        where: {
-                            id: req.params.id,
-                            agentId: req.user.id,
-                            status: "ACTIVE"
-                        },
+                        where: accessWhere,
 
                         data: {
+
                             status: "CLOSED",
+
                             closedAt: new Date()
+
                         }
 
                     });
 
                 if (updated.count === 0) {
+
                     throw new ApiError(
                         409,
                         "Support session cannot be closed"
                     );
+
                 }
 
-                // Return updated session details
+                // ==================== RETURN COMPLETED SESSION ====================
 
                 return tx.supportSession.findUnique({
 
                     where: {
+
                         id: req.params.id
+
                     },
 
-                    select: {
-                        id: true,
-                        status: true,
-                        category: true,
-                        diagnosis: true,
-                        assignedAt: true,
-                        closedAt: true,
-
-                        customer: {
-                            select: customerSelect
-                        }
-                    }
+                    select: sessionOverviewSelect
 
                 });
 
             },
 
             {
+
                 isolationLevel: "Serializable"
+
             }
 
         );
 
         res.status(200).json({
+
             success: true,
+
             message: "Support session completed successfully",
+
             data: session
+
         });
 
     }

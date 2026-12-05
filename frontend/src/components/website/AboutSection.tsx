@@ -72,12 +72,11 @@ export const AboutSection: React.FC = () => {
             <div className="about-seq-item border-t border-slate-200 pt-5">
               <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-navy-900">
                 <Award className="h-4 w-4 text-[#2855FF]" aria-hidden="true" />
-                Credentials &amp; Corporate Registry
+                Client-First Service Standard
               </div>
               <p className="mt-2 text-xs leading-relaxed text-slate-600">
-                Placeholder section: Approved corporate registrations, ISO or industry certifications,
-                and verified institutional credentials will be published here once confirmed by{' '}
-                {siteConfig.companyName} leadership.
+                Every incident begins with live specialist triage and a documented technical scope,
+                so clients know the exact root cause and approved fee prior to settlement.
               </p>
 
               <div className="mt-6">

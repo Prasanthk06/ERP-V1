@@ -2,6 +2,10 @@ import express from "express";
 
 import {
     getDashboard,
+    getTechnicians,
+    createStaffAccount,
+    updateStaffAccountStatus,
+    assignSupportSession,
     getCustomers,
     getCustomerDetails,
     getOrders,
@@ -9,34 +13,82 @@ import {
     getOnboardingRecords,
     getSupportSessions,
     getConversation,
-    getNotificationLogs
+    getNotificationLogs,
 } from "../controllers/admin.controller.js";
 
 import {
     authenticate,
-    authorize
+    authorize,
 } from "../middleware/auth.middleware.js";
 
 const router = express.Router();
 
-router.use(authenticate, authorize("ADMIN"));
+// ==================== ADMIN PROTECTION ====================
 
-router.get("/dashboard", getDashboard);
+router.use(
+    authenticate,
+    authorize("ADMIN")
+);
+
+// ==================== DASHBOARD ====================
+
+router.get(
+    "/dashboard",
+    getDashboard
+);
+
+// ==================== EMPLOYEE MANAGEMENT ====================
+
+router.get(
+    "/technicians",
+    getTechnicians
+);
+
+router.post(
+    "/technicians",
+    createStaffAccount
+);
+
+router.patch(
+    "/technicians/:id",
+    updateStaffAccountStatus
+);
+
+// ==================== MANUAL DISPATCH ====================
+
+router.post(
+    "/sessions/:id/assign",
+    assignSupportSession
+);
+
+// ==================== CUSTOMER MANAGEMENT ====================
 
 router.get("/customers", getCustomers);
 
 router.get("/customers/:id", getCustomerDetails);
 
+// ==================== ORDERS & PAYMENTS ====================
+
 router.get("/orders", getOrders);
 
 router.get("/payments", getPayments);
+
+// ==================== SUPPORT RECORDS ====================
 
 router.get("/onboarding", getOnboardingRecords);
 
 router.get("/support", getSupportSessions);
 
-router.get("/support/:id/messages", getConversation);
+router.get(
+    "/support/:id/messages",
+    getConversation
+);
 
-router.get("/notifications", getNotificationLogs);
+// ==================== NOTIFICATIONS ====================
+
+router.get(
+    "/notifications",
+    getNotificationLogs
+);
 
 export default router;

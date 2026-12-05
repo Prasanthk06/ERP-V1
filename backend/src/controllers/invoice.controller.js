@@ -41,12 +41,20 @@ export const createInvoice = asyncHandler(
         const invoice = await prisma.$transaction(
             async (tx) => {
 
+                const sessionWhere =
+                    req.user.role === "ADMIN"
+                        ? { id: supportSessionId, status: "ACTIVE" }
+                        : {
+                              id: supportSessionId,
+                              status: "ACTIVE",
+                              OR: [
+                                  { agentId: req.user.id },
+                                  { superTechnicianId: req.user.id },
+                              ],
+                          };
+
                 const locked = await tx.supportSession.updateMany({
-                    where: {
-                        id: supportSessionId,
-                        agentId: req.user.id,
-                        status: "ACTIVE"
-                    },
+                    where: sessionWhere,
                     data: {
                         updatedAt: new Date()
                     }
@@ -156,14 +164,21 @@ export const createInvoice = asyncHandler(
 export const getInvoiceById = asyncHandler(
     async (req, res) => {
 
+        const invoiceAccessFilter =
+            req.user.role === "ADMIN"
+                ? undefined
+                : {
+                      OR: [
+                          { agentId: req.user.id },
+                          { superTechnicianId: req.user.id },
+                      ],
+                  };
+
         const invoice = await prisma.invoice.findFirst({
 
             where: {
                 id: req.params.id,
-
-                supportSession: {
-                    agentId: req.user.id
-                }
+                ...(invoiceAccessFilter ? { supportSession: invoiceAccessFilter } : {}),
             },
 
             include: {
@@ -222,18 +237,34 @@ export const getInvoiceById = asyncHandler(
 
 // ==================== PUBLISH INVOICE ====================
 
+// ==================== PUBLISH INVOICE ====================
+
 export const publishInvoice = asyncHandler(
     async (req, res) => {
+
+        // ==================== PORTAL ACCESS ====================
+
+        const publishAccessFilter =
+            req.user.role === "ADMIN"
+                ? {
+                    status: "ACTIVE"
+                }
+                : {
+                    status: "ACTIVE",
+
+                    OR: [
+                        { agentId: req.user.id },
+                        { superTechnicianId: req.user.id }
+                    ]
+                };
+
+        // ==================== FIND INVOICE ====================
 
         const invoice = await prisma.invoice.findFirst({
 
             where: {
                 id: req.params.id,
-
-                supportSession: {
-                    agentId: req.user.id,
-                    status: "ACTIVE"
-                }
+                supportSession: publishAccessFilter
             },
 
             include: {
@@ -253,18 +284,24 @@ export const publishInvoice = asyncHandler(
         });
 
         if (!invoice) {
+
             throw new ApiError(
                 404,
-                "Invoice not found"
+                "Invoice not found or support session is unavailable"
             );
+
         }
 
         if (invoice.status !== "DRAFT") {
+
             throw new ApiError(
                 409,
                 "Invoice is already published or unavailable"
             );
+
         }
+
+        // ==================== GENERATE SECURE LINK ====================
 
         const frontendUrl =
             process.env.FRONTEND_URL ||
@@ -278,7 +315,7 @@ export const publishInvoice = asyncHandler(
             frontendUrl
         ).toString();
 
-        // ==================== PUBLISH ====================
+        // ==================== PUBLISH INVOICE ====================
 
         const updated = await prisma.invoice.updateMany({
 
@@ -286,10 +323,7 @@ export const publishInvoice = asyncHandler(
                 id: invoice.id,
                 status: "DRAFT",
 
-                supportSession: {
-                    agentId: req.user.id,
-                    status: "ACTIVE"
-                }
+                supportSession: publishAccessFilter
             },
 
             data: {
@@ -301,10 +335,12 @@ export const publishInvoice = asyncHandler(
         });
 
         if (updated.count === 0) {
+
             throw new ApiError(
                 409,
                 "Invoice has already been processed"
             );
+
         }
 
         // ==================== SEND EMAIL ====================
@@ -316,16 +352,20 @@ export const publishInvoice = asyncHandler(
 
         try {
 
-            if (!customer.email) {
+            if (!customer?.email) {
+
                 throw new Error(
                     "Customer email is unavailable"
                 );
+
             }
 
             await sendInvoiceEmail({
+
                 customer,
                 invoice,
                 invoiceUrl
+
             });
 
             emailStatus = "ACCEPTED";
@@ -382,22 +422,31 @@ export const publishInvoice = asyncHandler(
                     : "Invoice published, but email delivery failed",
 
             data: {
+
                 invoiceId: invoice.id,
+
                 invoiceNumber: invoice.invoiceNumber,
+
                 invoiceUrl,
+
                 publicToken: token,
 
                 totalAmount: invoice.totalAmount,
+
                 currency: invoice.currency,
+
                 billingCountry: invoice.billingCountry,
 
                 paymentUrl: null,
+
                 paymentAvailable,
 
                 emailStatus,
-                emailRecipient: customer.email,
+
+                emailRecipient: customer?.email ?? null,
 
                 status: "SENT"
+
             }
 
         });

@@ -1,7 +1,6 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Info } from 'lucide-react';
 import { toast } from 'sonner';
 import { customerService } from '@/services/customer.service';
 import { ApiClientError } from '@/services/api';
@@ -75,14 +74,16 @@ export const ServicesSection: React.FC = () => {
 
   const handleRequestQuote = (service: CorporateService) => {
     setSelectedService(service);
+    if (!service.isPlaceholder && service.pricing.amount === null) {
+      navigate(`/chat?category=${encodeURIComponent(service.category)}`);
+      return;
+    }
     toast.info(`Please submit a custom scope enquiry for ${service.name}.`);
     const contactEl = document.getElementById('contact');
     if (contactEl) {
       contactEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   };
-
-  const hasPlaceholders = services.some((s) => s.isPlaceholder);
 
   return (
     <section
@@ -99,17 +100,6 @@ export const ServicesSection: React.FC = () => {
             onSelectCategory={handleSelectCategory}
           />
         </div>
-
-        {hasPlaceholders && (
-          <div className="services-reveal mt-8 flex items-start gap-3 rounded-2xl border border-[#DCE5F0] bg-white/80 px-4 py-3 text-xs text-[#14243B]">
-            <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#2855FF]" aria-hidden="true" />
-            <p>
-              <strong>Development Placeholder Catalog:</strong> Service titles, indicative fees,
-              and timelines shown below are configurable placeholders awaiting final Lin and S
-              Corporation commercial sign-off and backend API synchronization.
-            </p>
-          </div>
-        )}
 
         <div className="mt-10">
           {isLoading ? (

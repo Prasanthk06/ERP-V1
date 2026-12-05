@@ -212,6 +212,7 @@ export interface AdminUser {
   name: string;
   email: string;
   role: 'super_admin' | 'operations_manager' | 'support_analyst';
+  backendRole?: 'ADMIN' | 'AGENT' | 'SUPER_TECHNICIAN';
   permissions: {
     manageServices: boolean;
     issueRefunds: boolean;

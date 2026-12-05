@@ -4,10 +4,8 @@ import { useQuery } from '@tanstack/react-query';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { LoadingSpinner } from '@/components/common/LoadingSpinner';
 import { ErrorState } from '@/components/common/StateFeedback';
-import {
-  PaymentStatePanel,
-  type ExtendedPaymentUiState,
-} from '@/components/checkout/PaymentStatePanel';
+import { type ExtendedPaymentUiState } from '@/components/checkout/PaymentStatePanel';
+import { PaymentReceiptView } from '@/components/checkout/PaymentReceiptView';
 import { env } from '@/config/env';
 import { updateMockOrderPaymentStatus } from '@/mocks/db.mock';
 import { ApiClientError } from '@/services/api';
@@ -21,7 +19,6 @@ export const PaymentStatusPage: React.FC = () => {
 
   const setVerifiedOrderId = useAppStore((s) => s.setVerifiedOrderId);
   const [uiOverride, setUiOverride] = useState<ExtendedPaymentUiState | null>(null);
-  const [autoRedirectSeconds, setAutoRedirectSeconds] = useState<number | null>(null);
 
   const {
     data: verifiedStatus,
@@ -39,23 +36,8 @@ export const PaymentStatusPage: React.FC = () => {
   useEffect(() => {
     if (verifiedStatus?.paymentStatus === 'payment_successful') {
       setVerifiedOrderId(verifiedStatus.orderId);
-      setAutoRedirectSeconds(3);
     }
   }, [verifiedStatus, setVerifiedOrderId]);
-
-  useEffect(() => {
-    if (autoRedirectSeconds === null || autoRedirectSeconds <= 0) return;
-    const timer = setTimeout(() => {
-      setAutoRedirectSeconds((prev) => (prev !== null ? prev - 1 : null));
-    }, 1000);
-    return () => clearTimeout(timer);
-  }, [autoRedirectSeconds]);
-
-  useEffect(() => {
-    if (autoRedirectSeconds === 0 && verifiedStatus?.orderId) {
-      navigate(`/chat?orderId=${encodeURIComponent(verifiedStatus.orderId)}`);
-    }
-  }, [autoRedirectSeconds, verifiedStatus, navigate]);
 
   const effectiveState: ExtendedPaymentUiState =
     uiOverride ??
@@ -64,46 +46,66 @@ export const PaymentStatusPage: React.FC = () => {
       : verifiedStatus?.paymentStatus ?? 'payment_verification');
 
   return (
-    <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
+    <div className="min-h-screen bg-[#D5D9E0]/65">
+      <header className="print-hidden border-b border-slate-300 bg-white">
         <div className="mx-auto flex h-20 max-w-container items-center justify-between px-4 sm:px-6 lg:px-8">
           <Link to="/" aria-label="Return to home">
             <BrandLogo />
           </Link>
+
+          <Link
+            to="/#services"
+            className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-600 transition-colors hover:text-navy-900"
+          >
+            Back to Services
+          </Link>
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 py-12 sm:px-6">
+      <main className="mx-auto max-w-container px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
         {!orderId ? (
-          <ErrorState
-            title="Missing Order Reference"
-            description="No order identifier was provided for payment verification. Please select a service to begin checkout."
-            onRetry={() => navigate('/#services')}
-          />
+          <div className="mx-auto max-w-3xl">
+            <ErrorState
+              title="Missing Order Reference"
+              description="No order identifier was provided for payment verification. Please select a service to begin checkout."
+              onRetry={() => navigate('/#services')}
+            />
+          </div>
         ) : isLoading ? (
           <LoadingSpinner label="Retrieving backend-verified payment status..." />
         ) : isError && !(error instanceof ApiClientError && error.isNetworkError) ? (
-          <ErrorState
-            title="Unable to Verify Payment"
-            description={error instanceof Error ? error.message : 'Order record not found.'}
-            onRetry={() => refetch()}
-          />
+          <div className="mx-auto max-w-3xl">
+            <ErrorState
+              title="Unable to Verify Payment"
+              description={error instanceof Error ? error.message : 'Order record not found.'}
+              onRetry={() => refetch()}
+            />
+          </div>
         ) : (
           <div className="space-y-6">
-            {verifiedStatus?.paymentStatus === 'payment_successful' && autoRedirectSeconds !== null && (
-              <div className="border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-900">
-                Payment confirmed by backend. Redirecting to Customer Onboarding Portal in{' '}
-                <span className="font-bold tabular-nums">{autoRedirectSeconds}s</span>...
+            {effectiveState === 'payment_successful' && (
+              <div className="print-hidden rounded-sm border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-950">
+                Payment confirmed by backend. Review or print your official payment receipt below,
+                or continue directly to your five-question onboarding portal.
               </div>
             )}
 
-            <PaymentStatePanel
+            <PaymentReceiptView
               uiState={effectiveState}
+              orderId={verifiedStatus?.orderId ?? orderId}
               orderNumber={verifiedStatus?.orderNumber}
+              serviceId={verifiedStatus?.serviceId}
               serviceName={verifiedStatus?.serviceName}
-              amount={verifiedStatus?.finalPayableAmount}
+              customerName={verifiedStatus?.customerName}
+              customerEmail={verifiedStatus?.customerEmail}
+              companyName={verifiedStatus?.companyName}
+              subtotal={verifiedStatus?.subtotal}
+              taxAmount={verifiedStatus?.taxAmount}
+              finalPayableAmount={verifiedStatus?.finalPayableAmount}
               currency={verifiedStatus?.currency}
               provider={verifiedStatus?.paymentProvider}
+              createdAt={verifiedStatus?.createdAt}
+              verifiedAt={verifiedStatus?.verifiedAt}
               errorMessage={verifiedStatus?.failureReason}
               onProceedToOnboarding={() =>
                 navigate(`/chat?orderId=${encodeURIComponent(orderId)}`)
@@ -124,13 +126,13 @@ export const PaymentStatusPage: React.FC = () => {
             />
 
             {env.useMockApi && (
-              <div className="border border-slate-200 bg-white p-5">
+              <div className="print-hidden rounded-sm border border-slate-300 bg-white p-5">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                   Demo Mode State Inspector (VITE_USE_MOCK_API=true)
                 </p>
                 <p className="mt-1 text-xs text-slate-600">
-                  Inspect how the payment status screen handles every gateway state before backend
-                  integration:
+                  Inspect how the formal receipt and status panel handle every gateway state before
+                  backend integration:
                 </p>
                 <div className="mt-3 flex flex-wrap gap-2">
                   {(
@@ -157,7 +159,6 @@ export const PaymentStatusPage: React.FC = () => {
                         ) {
                           updateMockOrderPaymentStatus(orderId, st);
                         }
-                        setAutoRedirectSeconds(null);
                         setUiOverride(st);
                       }}
                       className="rounded-sm border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-medium text-navy-900 hover:border-navy-900"

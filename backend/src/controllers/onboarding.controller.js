@@ -1,4 +1,3 @@
-
 import crypto from "node:crypto";
 
 import prisma from "../config/prisma.js";
@@ -53,8 +52,6 @@ export const createGuestCustomer = asyncHandler(
         const result = await prisma.$transaction(
             async (tx) => {
 
-                // Generate unique seven-digit number
-
                 const rows = await tx.$queryRaw`
                     SELECT nextval(
                         'customer_number_seq'
@@ -62,8 +59,6 @@ export const createGuestCustomer = asyncHandler(
                 `;
 
                 const customerNumber = rows[0].number;
-
-                // Create customer
 
                 const customer = await tx.customer.create({
 
@@ -76,7 +71,8 @@ export const createGuestCustomer = asyncHandler(
 
                 });
 
-                // Create support ticket
+                // All new requests remain pending
+                // until manually assigned by Admin.
 
                 const session = await tx.supportSession.create({
 
@@ -144,8 +140,13 @@ export const selectSupportMode = asyncHandler(
 
             where: {
                 id: req.guestSession.id,
+
                 status: "PENDING",
+
                 agentId: null,
+
+                superTechnicianId: null,
+
                 guestTokenExpiresAt: {
                     gt: new Date()
                 }
@@ -166,16 +167,49 @@ export const selectSupportMode = asyncHandler(
 
         }
 
+        // No automatic round-robin assignment.
+        // The request waits for manual Admin dispatch.
+
+        const session = await prisma.supportSession.findUnique({
+
+            where: {
+                id: req.guestSession.id
+            },
+
+            select: {
+                id: true,
+                mode: true,
+                status: true,
+
+                agent: {
+                    select: {
+                        id: true,
+                        name: true
+                    }
+                }
+            }
+
+        });
+
         res.status(200).json({
 
             success: true,
 
-            message: "Support mode selected successfully",
+            message:
+                session.status === "PENDING"
+                    ? "Support request submitted. Awaiting administrator assignment."
+                    : "Support mode selected successfully",
 
             data: {
-                sessionId: req.guestSession.id,
-                mode,
-                status: "PENDING"
+
+                sessionId: session.id,
+
+                mode: session.mode,
+
+                status: session.status,
+
+                agent: session.agent
+
             }
 
         });
@@ -217,7 +251,16 @@ export const getGuestSession = asyncHandler(
                         id: true,
                         name: true
                     }
-                }
+                },
+
+                superTechnician: {
+                    select: {
+                        id: true,
+                        name: true
+                    }
+                },
+
+                escalatedAt: true
 
             }
 

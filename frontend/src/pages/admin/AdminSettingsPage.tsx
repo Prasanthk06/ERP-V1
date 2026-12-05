@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { RotateCcw, Shield } from 'lucide-react';
 import { toast } from 'sonner';
 import { Badge } from '@/components/ui/Badge';
@@ -7,12 +7,24 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
 import { env } from '@/config/env';
 import { resetMockDb } from '@/mocks/db.mock';
+import { apiClient } from '@/services/api';
 import { useAppStore } from '@/store/useAppStore';
 
 export const AdminSettingsPage: React.FC = () => {
   const adminUser = useAppStore((s) => s.adminUser);
   const queryClient = useQueryClient();
   const [resetOpen, setResetOpen] = useState(false);
+
+  const readyQuery = useQuery({
+    queryKey: ['backend-ready-status'],
+    queryFn: async () => {
+      const { data } = await apiClient.get<{ success: boolean; database: string }>('/ready');
+      return data;
+    },
+    enabled: !env.useMockApi,
+    refetchInterval: 10000,
+    retry: false,
+  });
 
   const handleResetDemo = () => {
     resetMockDb();
@@ -70,6 +82,18 @@ export const AdminSettingsPage: React.FC = () => {
               {env.useMockApi ? 'Enabled (VITE_USE_MOCK_API=true)' : 'Disabled (Live Backend)'}
             </Badge>
           </div>
+          {!env.useMockApi && (
+            <div className="flex items-center justify-between py-3">
+              <span className="text-slate-600">PostgreSQL Database Readiness</span>
+              <Badge variant={readyQuery.data?.success ? 'success' : 'danger'}>
+                {readyQuery.isLoading
+                  ? 'Checking...'
+                  : readyQuery.data?.success
+                    ? readyQuery.data.database
+                    : 'Unavailable'}
+              </Badge>
+            </div>
+          )}
           <div className="flex items-center justify-between py-3">
             <span className="text-slate-600">Stage 2 AI Conversation Module</span>
             <Badge variant={env.enableAiChat ? 'blue' : 'neutral'}>

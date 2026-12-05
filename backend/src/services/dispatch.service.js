@@ -1,0 +1,486 @@
+import prisma from "../config/prisma.js";
+import ApiError from "../utils/ApiError.js";
+
+/**
+ * Shared customer projection for internal staff endpoints.
+ */
+export const customerPublicSelect = {
+    id: true,
+    customerNumber: true,
+    name: true,
+    email: true,
+    phone: true,
+};
+
+/**
+ * Shared session projection for Agent, Admin, and Super Technician portals.
+ */
+export const sessionOverviewSelect = {
+    id: true,
+    category: true,
+    issue: true,
+    diagnosis: true,
+    mode: true,
+    status: true,
+    agentId: true,
+    superTechnicianId: true,
+    assignedAt: true,
+    escalatedAt: true,
+    closedAt: true,
+    createdAt: true,
+    customer: {
+        select: customerPublicSelect,
+    },
+    agent: {
+        select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+        },
+    },
+    superTechnician: {
+        select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+        },
+    },
+};
+
+/**
+ * Lists all Technicians (AGENT) and Super Technicians with live capacity telemetry.
+ */
+export async function getTechnicianRoster(client = prisma) {
+    const staff = await client.user.findMany({
+        where: {
+            role: {
+                in: ["AGENT", "SUPER_TECHNICIAN"],
+            },
+        },
+        select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            active: true,
+            maxConcurrentCalls: true,
+            lastAssignedAt: true,
+            createdAt: true,
+            assignedSupport: {
+                where: { status: "ACTIVE" },
+                select: { id: true },
+            },
+            escalatedSupport: {
+                where: { status: "ACTIVE" },
+                select: { id: true },
+            },
+        },
+        orderBy: [{ role: "asc" }, { createdAt: "asc" }],
+    });
+
+    return staff.map((member) => {
+        const activeCallCount =
+            member.role === "SUPER_TECHNICIAN"
+                ? member.escalatedSupport.length
+                : member.assignedSupport.length;
+
+        let availability = "AVAILABLE";
+        if (!member.active) {
+            availability = "INACTIVE";
+        } else if (activeCallCount >= member.maxConcurrentCalls) {
+            availability = "FULL";
+        } else if (activeCallCount > 0) {
+            availability = "BUSY";
+        }
+
+        return {
+            id: member.id,
+            name: member.name,
+            email: member.email,
+            role: member.role,
+            active: member.active,
+            maxConcurrentCalls: member.maxConcurrentCalls,
+            activeCallCount,
+            lastAssignedAt: member.lastAssignedAt,
+            availability,
+        };
+    });
+}
+
+// ==================== ADMIN MANUAL ASSIGNMENT ====================
+
+export async function assignSessionManually({
+    sessionId,
+    agentId,
+    superTechnicianId
+}) {
+
+    const maxRetries = 3;
+
+    for (let attempt = 0; attempt < maxRetries; attempt++) {
+
+        try {
+
+            return await prisma.$transaction(
+
+                async (tx) => {
+
+                    const now = new Date();
+
+                    // ==================== VERIFY SESSION ====================
+
+                    const existing =
+                        await tx.supportSession.findUnique({
+
+                            where: {
+                                id: sessionId
+                            },
+
+                            select: {
+                                id: true,
+                                status: true,
+                                mode: true,
+                                agentId: true,
+                                superTechnicianId: true,
+                                guestTokenExpiresAt: true
+                            }
+
+                        });
+
+                    if (
+                        !existing ||
+                        existing.status === "CLOSED"
+                    ) {
+
+                        throw new ApiError(
+                            404,
+                            "Support session unavailable"
+                        );
+
+                    }
+
+                    if (!existing.mode) {
+
+                        throw new ApiError(
+                            409,
+                            "Customer has not selected a support mode"
+                        );
+
+                    }
+
+                    if (
+                        !existing.guestTokenExpiresAt ||
+                        existing.guestTokenExpiresAt <= now
+                    ) {
+
+                        throw new ApiError(
+                            409,
+                            "Customer support session has expired"
+                        );
+
+                    }
+
+                    const updateData = {};
+
+                    // ==================== ASSIGN EMPLOYEE ====================
+
+                    if (agentId) {
+
+                        const employee =
+                            await tx.user.findFirst({
+
+                                where: {
+                                    id: agentId,
+                                    role: "AGENT",
+                                    active: true
+                                },
+
+                                select: {
+
+                                    id: true,
+
+                                    maxConcurrentCalls: true,
+
+                                    assignedSupport: {
+
+                                        where: {
+                                            status: "ACTIVE",
+
+                                            id: {
+                                                not: sessionId
+                                            }
+                                        },
+
+                                        select: {
+                                            id: true
+                                        }
+
+                                    }
+
+                                }
+
+                            });
+
+                        if (!employee) {
+
+                            throw new ApiError(
+                                404,
+                                "Selected employee is unavailable"
+                            );
+
+                        }
+
+                        if (
+                            existing.status === "ACTIVE" &&
+                            existing.agentId &&
+                            existing.agentId !== employee.id
+                        ) {
+
+                            throw new ApiError(
+                                409,
+                                "Active session reassignment is currently disabled"
+                            );
+
+                        }
+
+                        if (
+                            employee.assignedSupport.length >=
+                            employee.maxConcurrentCalls
+                        ) {
+
+                            throw new ApiError(
+                                409,
+                                "Selected employee has reached maximum capacity"
+                            );
+
+                        }
+
+                        updateData.agentId = employee.id;
+
+                        updateData.status = "ACTIVE";
+
+                        updateData.assignedAt = now;
+
+                        await tx.user.update({
+
+                            where: {
+                                id: employee.id
+                            },
+
+                            data: {
+                                lastAssignedAt: now
+                            }
+
+                        });
+
+                    }
+
+                    // ==================== SUPER TECHNICIAN ====================
+
+                    if (
+                        superTechnicianId !== undefined
+                    ) {
+
+                        if (
+                            !agentId &&
+                            (
+                                existing.status !== "ACTIVE" ||
+                                !existing.agentId
+                            )
+                        ) {
+
+                            throw new ApiError(
+                                409,
+                                "Assign an employee before escalating the session"
+                            );
+
+                        }
+
+                        if (
+                            existing.superTechnicianId &&
+                            existing.superTechnicianId !==
+                                superTechnicianId
+                        ) {
+
+                            throw new ApiError(
+                                409,
+                                "Changing an active super technician assignment is currently disabled"
+                            );
+
+                        }
+
+                        if (superTechnicianId !== null) {
+
+                            const superTech =
+                                await tx.user.findFirst({
+
+                                    where: {
+
+                                        id: superTechnicianId,
+
+                                        role: "SUPER_TECHNICIAN",
+
+                                        active: true
+
+                                    },
+
+                                    select: {
+
+                                        id: true,
+
+                                        maxConcurrentCalls: true,
+
+                                        escalatedSupport: {
+
+                                            where: {
+
+                                                status: "ACTIVE",
+
+                                                id: {
+                                                    not: sessionId
+                                                }
+
+                                            },
+
+                                            select: {
+                                                id: true
+                                            }
+
+                                        }
+
+                                    }
+
+                                });
+
+                            if (!superTech) {
+
+                                throw new ApiError(
+                                    404,
+                                    "Selected super technician is unavailable"
+                                );
+
+                            }
+
+                            if (
+                                superTech.escalatedSupport.length >=
+                                superTech.maxConcurrentCalls
+                            ) {
+
+                                throw new ApiError(
+                                    409,
+                                    "Super technician has reached maximum capacity"
+                                );
+
+                            }
+
+                            updateData.superTechnicianId =
+                                superTech.id;
+
+                            updateData.escalatedAt = now;
+
+                            await tx.user.update({
+
+                                where: {
+                                    id: superTech.id
+                                },
+
+                                data: {
+                                    lastAssignedAt: now
+                                }
+
+                            });
+
+                        }
+
+                    }
+
+                    if (
+                        Object.keys(updateData).length === 0
+                    ) {
+
+                        throw new ApiError(
+                            400,
+                            "No valid assignment provided"
+                        );
+
+                    }
+
+                    // ==================== SAVE ASSIGNMENT ====================
+
+                    const updated =
+                        await tx.supportSession.updateMany({
+
+                            where: {
+
+                                id: sessionId,
+
+                                status: existing.status,
+
+                                agentId: existing.agentId,
+
+                                superTechnicianId:
+                                    existing.superTechnicianId,
+
+                                guestTokenExpiresAt: {
+                                    gt: new Date()
+                                }
+
+                            },
+
+                            data: updateData
+
+                        });
+
+                    if (!updated.count) {
+
+                        throw new ApiError(
+                            409,
+                            "Session assignment has changed. Refresh and retry."
+                        );
+
+                    }
+
+                    return tx.supportSession.findUnique({
+
+                        where: {
+                            id: sessionId
+                        },
+
+                        select: sessionOverviewSelect
+
+                    });
+
+                },
+
+                {
+                    isolationLevel: "Serializable"
+                }
+
+            );
+
+        } catch (error) {
+
+            // Retry concurrent transaction conflicts.
+
+            if (error.code === "P2034") {
+
+                if (attempt < maxRetries - 1) {
+                    continue;
+                }
+
+                throw new ApiError(
+                    409,
+                    "Concurrent assignment detected. Please retry."
+                );
+
+            }
+
+            throw error;
+
+        }
+
+    }
+
+}

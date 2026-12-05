@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import Lenis from 'lenis';
 import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import { HeroNavbar } from '@/components/homepage/HeroNavbar';
@@ -7,6 +8,7 @@ import { HeroSection } from '@/components/homepage/HeroSection';
 import { useReducedMotion } from '@/hooks/useReducedMotion';
 
 export const CinematicHomepage: React.FC = () => {
+  const navigate = useNavigate();
   const lenisRef = useRef<Lenis | null>(null);
   const reducedMotion = useReducedMotion();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -52,7 +54,7 @@ export const CinematicHomepage: React.FC = () => {
       <HeroNavbar
         menuOpen={menuOpen}
         onToggleMenu={() => setMenuOpen((prev) => !prev)}
-        onLetsTalk={() => scrollToSection('contact')}
+        onLetsTalk={() => navigate('/chat')}
         onNavigateHome={() => scrollToSection('home')}
       />
       <NavigationOverlay

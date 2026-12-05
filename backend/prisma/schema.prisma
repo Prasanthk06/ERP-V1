@@ -12,6 +12,7 @@ datasource db {
 enum Role {
   ADMIN
   AGENT
+  SUPER_TECHNICIAN
   CUSTOMER
 }
 
@@ -78,16 +79,19 @@ enum BillingCountry {
 // ==================== USERS ====================
 
 model User {
-  id           String  @id @default(uuid())
-  name         String
-  email        String  @unique
-  passwordHash String
-  role         Role    @default(CUSTOMER)
-  active       Boolean @default(true)
+  id                 String    @id @default(uuid())
+  name               String
+  email              String    @unique
+  passwordHash       String
+  role               Role      @default(CUSTOMER)
+  active             Boolean   @default(true)
+  maxConcurrentCalls Int       @default(2)
+  lastAssignedAt     DateTime?
 
-  customer        Customer?
-  assignedSupport SupportSession[] @relation("AssignedAgent")
-  messages        Message[]
+  customer         Customer?
+  assignedSupport  SupportSession[] @relation("AssignedAgent")
+  escalatedSupport SupportSession[] @relation("AssignedSuperTechnician")
+  messages         Message[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -220,11 +224,12 @@ model Answer {
 // ==================== SUPPORT ====================
 
 model SupportSession {
-  id         String        @id @default(uuid())
-  orderId    String?
-  customerId String
-  agentId    String?
-  status     SupportStatus @default(PENDING)
+  id                String        @id @default(uuid())
+  orderId           String?
+  customerId        String
+  agentId           String?
+  superTechnicianId String?
+  status            SupportStatus @default(PENDING)
 
   category            ServiceCategory?
   issue               String?
@@ -233,20 +238,23 @@ model SupportSession {
   guestTokenHash      String?          @unique
   guestTokenExpiresAt DateTime?
 
-  order    Order?   @relation(fields: [orderId], references: [id])
-  customer Customer @relation(fields: [customerId], references: [id])
-  agent    User?    @relation("AssignedAgent", fields: [agentId], references: [id])
+  order           Order?   @relation(fields: [orderId], references: [id])
+  customer        Customer @relation(fields: [customerId], references: [id])
+  agent           User?    @relation("AssignedAgent", fields: [agentId], references: [id])
+  superTechnician User?    @relation("AssignedSuperTechnician", fields: [superTechnicianId], references: [id])
 
   messages Message[]
   invoices Invoice[]
 
-  assignedAt DateTime?
-  closedAt   DateTime?
-  createdAt  DateTime  @default(now())
-  updatedAt  DateTime  @updatedAt
+  assignedAt  DateTime?
+  escalatedAt DateTime?
+  closedAt    DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
 
   @@index([status])
   @@index([agentId])
+  @@index([superTechnicianId])
   @@index([customerId])
   @@index([orderId])
 }

@@ -2,7 +2,6 @@ import express from "express";
 
 import {
     getPendingSessions,
-    acceptSession,
     getAssignedSessions,
     getSessionDetails,
     updateDiagnosis,
@@ -22,25 +21,34 @@ import {
 
 const router = express.Router();
 
-// ==================== EMPLOYEE PROTECTION ====================
+// ==================== STAFF PORTAL PROTECTION ====================
 
-router.use(authenticate, authorize("AGENT"));
+router.use(
+    authenticate,
+    authorize("AGENT", "SUPER_TECHNICIAN", "ADMIN")
+);
 
-// ==================== SUPPORT QUEUE ====================
+// ==================== ADMIN SUPPORT QUEUE ====================
 
-router.get("/queue", getPendingSessions);
+router.get(
+    "/queue",
+    authorize("ADMIN"),
+    getPendingSessions
+);
 
 // ==================== ASSIGNED SESSIONS ====================
 
-router.get("/sessions", getAssignedSessions);
-
-// ==================== ACCEPT CUSTOMER ====================
-
-router.post("/accept/:id", acceptSession);
+router.get(
+    "/sessions",
+    getAssignedSessions
+);
 
 // ==================== SESSION DETAILS ====================
 
-router.get("/sessions/:id", getSessionDetails);
+router.get(
+    "/sessions/:id",
+    getSessionDetails
+);
 
 // ==================== RECORD DIAGNOSIS ====================
 
@@ -50,8 +58,11 @@ router.patch(
     updateDiagnosis
 );
 
-// ==================== CLOSE SESSION ====================
+// ==================== COMPLETE SESSION ====================
 
-router.patch("/close/:id", closeSession);
+router.patch(
+    "/close/:id",
+    closeSession
+);
 
 export default router;

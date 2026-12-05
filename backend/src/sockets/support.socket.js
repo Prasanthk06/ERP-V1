@@ -1,5 +1,15 @@
 import prisma from "../config/prisma.js";
 
+const VALID_ROLES = new Set([
+
+    "CUSTOMER",
+
+    "AGENT",
+
+    "SUPER_TECHNICIAN"
+
+]);
+
 export const registerSupportSocket = (io) => {
 
     io.on("connection", async (socket) => {
@@ -13,32 +23,110 @@ export const registerSupportSocket = (io) => {
 
         const room = `support:${sessionId}`;
 
+        // ==================== VERIFY SESSION ACCESS ====================
+
         const isAuthorized = async () => {
 
-            if (Date.now() >= expiresAt) {
+            if (
+                !VALID_ROLES.has(role) ||
+                !Number.isFinite(expiresAt) ||
+                Date.now() >= expiresAt
+            ) {
+
                 return false;
+
+            }
+
+            let accessFilter;
+
+            // ==================== CUSTOMER ====================
+
+            if (role === "CUSTOMER") {
+
+                accessFilter = {
+
+                    customerId: userId,
+
+                    guestTokenExpiresAt: {
+                        gt: new Date()
+                    },
+
+                    agentId: {
+                        not: null
+                    },
+
+                    agent: {
+                        active: true,
+                        role: "AGENT"
+                    }
+
+                };
+
+            }
+
+            // ==================== ASSIGNED EMPLOYEE ====================
+
+            else if (role === "AGENT") {
+
+                accessFilter = {
+
+                    agentId: userId,
+
+                    agent: {
+
+                        active: true,
+
+                        role: "AGENT"
+
+                    }
+
+                };
+
+            }
+
+            // ==================== ASSIGNED SUPER TECHNICIAN ====================
+
+            else if (role === "SUPER_TECHNICIAN") {
+
+                accessFilter = {
+
+                    superTechnicianId: userId,
+
+                    superTechnician: {
+
+                        active: true,
+
+                        role: "SUPER_TECHNICIAN"
+
+                    }
+
+                };
+
+            }
+
+            else {
+
+                return false;
+
             }
 
             const session =
                 await prisma.supportSession.findFirst({
+
                     where: {
+
                         id: sessionId,
+
                         status: "ACTIVE",
-                        ...(role === "AGENT"
-                            ? {
-                                agentId: userId,
-                                agent: { active: true }
-                            }
-                            : {
-                                customerId: userId,
-                                guestTokenExpiresAt: {
-                                    gt: new Date()
-                                }
-                            })
+
+                        ...accessFilter
+
                     },
+
                     select: {
                         id: true
                     }
+
                 });
 
             return Boolean(session);
@@ -47,135 +135,322 @@ export const registerSupportSocket = (io) => {
 
         try {
 
+            // ==================== INITIAL AUTHORIZATION ====================
+
             if (!(await isAuthorized())) {
+
                 return socket.disconnect(true);
+
             }
+
+            // ==================== EXISTING PARTICIPANTS ====================
 
             const participants =
                 await io.in(room).fetchSockets();
 
-            if (
+            const duplicateParticipant =
                 participants.some(
+
                     participant =>
                         participant.data.role === role
-                )
-            ) {
+
+                );
+
+            if (duplicateParticipant) {
+
                 socket.emit("support:error", {
-                    message: "Participant already connected"
+
+                    message:
+                        "Participant already connected"
+
                 });
 
                 return socket.disconnect(true);
+
             }
+
+            // ==================== JOIN AUTHORIZED ROOM ====================
 
             await socket.join(room);
 
             socket.emit("support:connected", {
-    sessionId,
-    role,
 
-    customerAvailable: participants.some(
-        participant =>
-            participant.data.role === "CUSTOMER"
-    ),
+                sessionId,
 
-    agentAvailable: participants.some(
-        participant =>
-            participant.data.role === "AGENT"
-    )
-});
+                role,
 
-            socket.to(room).emit("support:peer-joined", {
-                role
+                customerAvailable:
+                    participants.some(
+                        p => p.data.role === "CUSTOMER"
+                    ),
+
+                agentAvailable:
+                    participants.some(
+                        p => p.data.role === "AGENT"
+                    ),
+
+                superTechAvailable:
+                    participants.some(
+                        p =>
+                            p.data.role === "SUPER_TECHNICIAN"
+                    )
+
             });
 
-            // Relay authorized WebRTC signaling messages
+            socket.to(room).emit(
+                "support:peer-joined",
+                {
+
+                    role,
+
+                    name: socket.data.name ?? null
+
+                }
+            );
+
+            // ==================== WEBRTC SIGNALING ====================
 
             const relay = (event, validate) => {
 
-                socket.on(event, async (payload, ack) => {
+                socket.on(
+                    event,
 
-                    const respond =
-                        typeof ack === "function"
-                            ? ack
-                            : () => {};
+                    async (rawPayload, ack) => {
+
+                        const respond =
+                            typeof ack === "function"
+                                ? ack
+                                : () => {};
+
+                        try {
+
+                            const targetRole =
+                                rawPayload?.targetRole;
+
+                            const sdpOrIce =
+
+                                rawPayload &&
+
+                                typeof rawPayload === "object" &&
+
+                                "data" in rawPayload
+
+                                    ? rawPayload.data
+
+                                    : rawPayload;
+
+                            // ==================== VALIDATE PAYLOAD ====================
+
+                            if (!validate(sdpOrIce)) {
+
+                                return respond({
+
+                                    success: false,
+
+                                    message: "Invalid payload"
+
+                                });
+
+                            }
+
+                            // ==================== RECHECK AUTHORIZATION ====================
+
+                            if (!(await isAuthorized())) {
+
+                                respond({
+
+                                    success: false,
+
+                                    message:
+                                        "Session unavailable or access revoked"
+
+                                });
+
+                                return socket.disconnect(true);
+
+                            }
+
+                            // ==================== VALIDATE TARGET ====================
+
+                            if (
+                                targetRole !== undefined &&
+
+                                (
+                                    !VALID_ROLES.has(targetRole) ||
+                                    targetRole === role
+                                )
+                            ) {
+
+                                return respond({
+
+                                    success: false,
+
+                                    message:
+                                        "Invalid participant role"
+
+                                });
+
+                            }
+
+                            // ==================== TARGETED SIGNALING ====================
+
+                            if (targetRole) {
+
+                                const roomSockets =
+                                    await io.in(room).fetchSockets();
+
+                                for (
+                                    const peerSocket of roomSockets
+                                ) {
+
+                                    if (
+                                        peerSocket.id !== socket.id &&
+                                        peerSocket.data.role === targetRole
+                                    ) {
+
+                                        peerSocket.emit(event, {
+
+                                            from: role,
+
+                                            payload: sdpOrIce
+
+                                        });
+
+                                    }
+
+                                }
+
+                            }
+
+                            // ==================== BROADCAST SIGNALING ====================
+
+                            else {
+
+                                socket.to(room).emit(event, {
+
+                                    from: role,
+
+                                    payload: sdpOrIce
+
+                                });
+
+                            }
+
+                            respond({
+                                success: true
+                            });
+
+                        } catch {
+
+                            respond({
+
+                                success: false,
+
+                                message: "Signaling failed"
+
+                            });
+
+                        }
+
+                    }
+
+                );
+
+            };
+
+            // ==================== WEBRTC OFFER ====================
+
+            relay(
+
+                "webrtc:offer",
+
+                payload =>
+
+                    payload?.type === "offer" &&
+
+                    typeof payload.sdp === "string" &&
+
+                    payload.sdp.length <= 65536
+
+            );
+
+            // ==================== WEBRTC ANSWER ====================
+
+            relay(
+
+                "webrtc:answer",
+
+                payload =>
+
+                    payload?.type === "answer" &&
+
+                    typeof payload.sdp === "string" &&
+
+                    payload.sdp.length <= 65536
+
+            );
+
+            // ==================== ICE CANDIDATE ====================
+
+            relay(
+
+                "webrtc:ice-candidate",
+
+                payload =>
+
+                    typeof payload?.candidate === "string" &&
+
+                    payload.candidate.length <= 4096
+
+            );
+
+            // ==================== END LIVE CALL ====================
+
+            socket.on(
+                "support:end-call",
+
+                async () => {
 
                     try {
 
-                        if (!validate(payload)) {
-                            return respond({
-                                success: false,
-                                message: "Invalid payload"
-                            });
-                        }
-
                         if (!(await isAuthorized())) {
-
-                            respond({
-                                success: false,
-                                message: "Session unavailable"
-                            });
 
                             return socket.disconnect(true);
 
                         }
 
-                        socket.to(room).emit(event, {
-                            from: role,
-                            payload
-                        });
+                        if (
+                            role !== "SUPER_TECHNICIAN"
+                        ) {
 
-                        respond({
-                            success: true
-                        });
+                            socket.to(room).emit(
+
+                                "support:call-ended",
+
+                                { role }
+
+                            );
+
+                        }
+
+                        socket.disconnect(true);
 
                     } catch {
 
-                        respond({
-                            success: false,
-                            message: "Signaling failed"
-                        });
+                        socket.disconnect(true);
 
                     }
 
-                });
+                }
 
-            };
-
-            relay("webrtc:offer", payload =>
-                payload?.type === "offer" &&
-                typeof payload.sdp === "string" &&
-                payload.sdp.length <= 65536
             );
 
-            relay("webrtc:answer", payload =>
-                payload?.type === "answer" &&
-                typeof payload.sdp === "string" &&
-                payload.sdp.length <= 65536
-            );
-
-            relay("webrtc:ice-candidate", payload =>
-                typeof payload?.candidate === "string" &&
-                payload.candidate.length <= 4096
-            );
-
-            // Notify the other participant when the call ends
-
-            socket.on("support:end-call", () => {
-
-                socket.to(room).emit("support:call-ended", {
-                    role
-                });
-
-                socket.disconnect(true);
-
-            });
-
-            // Periodically verify session authorization
+            // ==================== PERIODIC AUTHORIZATION ====================
 
             let checking = false;
 
-            const authorizationTimer = setInterval(
-                async () => {
+            const authorizationTimer =
+                setInterval(async () => {
 
                     if (checking) return;
 
@@ -184,26 +459,36 @@ export const registerSupportSocket = (io) => {
                     try {
 
                         if (!(await isAuthorized())) {
+
                             socket.disconnect(true);
+
                         }
 
                     } catch {
+
                         socket.disconnect(true);
+
                     } finally {
+
                         checking = false;
+
                     }
 
-                },
-                15000
-            );
+                }, 15000);
+
+            // ==================== DISCONNECT CLEANUP ====================
 
             socket.on("disconnect", () => {
 
                 clearInterval(authorizationTimer);
 
-                socket.to(room).emit("support:peer-left", {
-                    role
-                });
+                socket.to(room).emit(
+
+                    "support:peer-left",
+
+                    { role }
+
+                );
 
             });
 

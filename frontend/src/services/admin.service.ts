@@ -1,22 +1,155 @@
 import { env } from '@/config/env';
 import { MOCK_DASHBOARD_METRICS } from '@/mocks/crm.mock';
 import { readMockDb, writeMockDb } from '@/mocks/db.mock';
+import { customerService } from '@/services/customer.service';
 import type { ApiResponse, ListQueryParams, PaginationMeta } from '@/types/api.types';
 import type {
   AdminDashboardMetrics,
   AdminNotification,
+  ConversationStatus,
   CorporateService,
   CustomerConversation,
   CustomerRecord,
   OnboardingSession,
   OrderRecord,
+  PaymentStatus,
   PaymentTransaction,
 } from '@/types/domain.types';
 import { apiClient, ApiClientError, mockDelay } from './api';
+import { useAppStore } from '@/store/useAppStore';
 
 export interface PaginatedResult<T> {
   items: T[];
   meta: PaginationMeta;
+}
+
+interface BackendAgentSession {
+  id: string;
+  status: string;
+  category: string;
+  issue: string;
+  mode: string;
+  diagnosis?: string | null;
+  assignedAt?: string | null;
+  closedAt?: string | null;
+  createdAt: string;
+  customer: {
+    id?: string;
+    customerNumber: number;
+    name?: string;
+    email?: string;
+    phone?: string;
+  };
+}
+
+interface BackendInvoiceRecord {
+  id: string;
+  invoiceNumber: string;
+  status: string;
+  currency: string;
+  subtotal: string | number;
+  taxAmount: string | number;
+  discount?: string | number;
+  totalAmount: string | number;
+  paymentUrl?: string | null;
+  paidAt?: string | null;
+  createdAt: string;
+}
+
+const READ_NOTIF_STORAGE_KEY = 'lins_agent_read_notifications';
+
+function getReadNotifIds(): Set<string> {
+  try {
+    const raw = window.sessionStorage.getItem(READ_NOTIF_STORAGE_KEY);
+    return new Set(raw ? (JSON.parse(raw) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveReadNotifIds(ids: string[]): void {
+  try {
+    window.sessionStorage.setItem(READ_NOTIF_STORAGE_KEY, JSON.stringify(ids));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function mapInvoiceStatusToPaymentStatus(status: string): PaymentStatus {
+  switch (status) {
+    case 'PAID':
+      return 'payment_successful';
+    case 'PROCESSING':
+      return 'payment_processing';
+    case 'SENT':
+      return 'payment_pending';
+    case 'CANCELLED':
+      return 'payment_cancelled';
+    default:
+      return 'order_creation';
+  }
+}
+
+async function fetchAgentWorkspaceSnapshot(): Promise<{
+  queue: BackendAgentSession[];
+  sessions: BackendAgentSession[];
+}> {
+
+  const adminUser = useAppStore.getState().adminUser;
+
+  const isAdmin =
+    adminUser?.backendRole === 'ADMIN' ||
+    adminUser?.role === 'super_admin';
+
+  if (isAdmin) {
+
+    const { data } = await apiClient.get<
+      ApiResponse<{
+        queue: BackendAgentSession[];
+        sessions: BackendAgentSession[];
+      }>
+    >('/admin/dashboard');
+
+    return {
+      queue: data.data.queue ?? [],
+      sessions: data.data.sessions ?? [],
+    };
+
+  }
+
+  // Employees can access only assigned sessions.
+
+  const { data } = await apiClient.get<
+    ApiResponse<BackendAgentSession[]>
+  >('/agent/sessions');
+
+  return {
+    queue: [],
+    sessions: Array.isArray(data.data)
+      ? data.data
+      : [],
+  };
+
+} 
+
+async function fetchSessionsWithInvoices(sessions: BackendAgentSession[]) {
+  const results = await Promise.allSettled(
+    sessions.map(async (session) => {
+      const { data } = await apiClient.get<
+        ApiResponse<BackendAgentSession & { invoices?: BackendInvoiceRecord[] }>
+      >(`/agent/sessions/${session.id}`);
+      return data.data;
+    })
+  );
+  return results
+    .filter(
+      (
+        r
+      ): r is PromiseFulfilledResult<
+        BackendAgentSession & { invoices?: BackendInvoiceRecord[] }
+      > => r.status === 'fulfilled'
+    )
+    .map((r) => r.value);
 }
 
 function paginateAndFilter<T>(
@@ -48,7 +181,9 @@ function paginateAndFilter<T>(
 }
 
 export const adminService = {
-  async getDashboardMetrics(dateRange: ListQueryParams['dateRange'] = '30d'): Promise<AdminDashboardMetrics> {
+  async getDashboardMetrics(
+    _dateRange: ListQueryParams['dateRange'] = '30d'
+  ): Promise<AdminDashboardMetrics> {
     if (env.useMockApi) {
       await mockDelay(300);
       const db = readMockDb();
@@ -74,10 +209,53 @@ export const adminService = {
       };
     }
 
-    const { data } = await apiClient.get<ApiResponse<AdminDashboardMetrics>>('/admin/dashboard', {
-      params: { dateRange },
-    });
-    return data.data;
+    const { queue, sessions } = await fetchAgentWorkspaceSnapshot();
+    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 20));
+    const allInvoices = detailed.flatMap((s) => s.invoices ?? []);
+    const paidInvoices = allInvoices.filter((inv) => inv.status === 'PAID');
+    const totalRevenue = paidInvoices.reduce((sum, inv) => sum + Number(inv.totalAmount), 0);
+
+    const customers = (await this.getCustomers({ page: 1, pageSize: 5 })).items;
+    const payments = (await this.getPayments({ page: 1, pageSize: 5 })).items;
+    const onboarding = (await this.getOnboardingRecords({ page: 1, pageSize: 5 })).items;
+
+    return {
+      isMockData: false,
+      kpis: {
+        totalCustomers: new Set(
+          [...queue, ...sessions].map((s) => s.customer.customerNumber)
+        ).size,
+        totalOrders: allInvoices.length,
+        totalRevenue,
+        currency: 'USD',
+        successfulPayments: paidInvoices.length,
+        pendingPayments: allInvoices.filter(
+          (inv) => inv.status === 'SENT' || inv.status === 'PROCESSING'
+        ).length,
+        completedOnboarding: [...queue, ...sessions].length,
+        pendingOnboarding: queue.length,
+      },
+      revenueSeries: [],
+      customerGrowthSeries: [],
+      paymentDistribution: [
+        { status: 'Paid', count: paidInvoices.length, color: '#059669' },
+        {
+          status: 'Pending',
+          count: allInvoices.filter(
+            (inv) => inv.status === 'SENT' || inv.status === 'PROCESSING'
+          ).length,
+          color: '#D97706',
+        },
+        {
+          status: 'Draft',
+          count: allInvoices.filter((inv) => inv.status === 'DRAFT').length,
+          color: '#64748B',
+        },
+      ],
+      recentTransactions: payments,
+      recentCustomers: customers,
+      recentOnboarding: onboarding,
+    };
   },
 
   async getCustomers(params: ListQueryParams = {}): Promise<PaginatedResult<CustomerRecord>> {
@@ -95,13 +273,68 @@ export const adminService = {
       );
     }
 
-    const { data } = await apiClient.get<ApiResponse<CustomerRecord[]>>('/admin/customers', {
+    const { queue, sessions } = await fetchAgentWorkspaceSnapshot();
+    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 25));
+
+    const customerMap = new Map<number, CustomerRecord>();
+    const combined = [...detailed, ...queue];
+
+    for (const s of combined) {
+      const num = s.customer.customerNumber;
+      const invoices = 'invoices' in s && Array.isArray(s.invoices) ? s.invoices : [];
+      const spent = invoices
+        .filter((inv) => inv.status === 'PAID')
+        .reduce((acc, inv) => acc + Number(inv.totalAmount), 0);
+      const latestInvoice = invoices[0];
+      const latestPayStatus: PaymentStatus = latestInvoice
+        ? mapInvoiceStatusToPaymentStatus(latestInvoice.status)
+        : s.status === 'CLOSED'
+          ? 'order_creation'
+          : 'payment_pending';
+
+      const prev = customerMap.get(num);
+      if (prev) {
+        prev.totalOrders += invoices.length;
+        prev.totalSpent += spent;
+        if (!prev.purchasedServiceIds.includes(s.category)) {
+          prev.purchasedServiceIds.push(s.category);
+        }
+        if (s.customer.name && prev.fullName.startsWith('Customer #')) {
+          prev.fullName = s.customer.name;
+        }
+        if (s.customer.email && prev.email === '—') {
+          prev.email = s.customer.email;
+        }
+        if (s.customer.phone && prev.phone === '—') {
+          prev.phone = s.customer.phone;
+        }
+      } else {
+        customerMap.set(num, {
+          id: s.customer.id ?? `cust-${num}`,
+          fullName: s.customer.name || `Customer #${num}`,
+          email: s.customer.email || '—',
+          phone: s.customer.phone || '—',
+          companyName: `Customer #${num} (${s.category})`,
+          createdAt: s.createdAt,
+          totalOrders: invoices.length,
+          totalSpent: spent,
+          currency: latestInvoice?.currency || 'USD',
+          onboardingStatus: 'completed',
+          latestPaymentStatus: latestPayStatus,
+          purchasedServiceIds: [s.category],
+        });
+      }
+    }
+
+    return paginateAndFilter(
+      Array.from(customerMap.values()),
       params,
-    });
-    return {
-      items: data.data,
-      meta: data.meta ?? { page: 1, pageSize: 10, totalItems: data.data.length, totalPages: 1 },
-    };
+      (c, q) =>
+        c.fullName.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        c.companyName.toLowerCase().includes(q),
+      (c) => c.onboardingStatus
+    );
   },
 
   async getOrders(params: ListQueryParams = {}): Promise<PaginatedResult<OrderRecord>> {
@@ -119,11 +352,41 @@ export const adminService = {
       );
     }
 
-    const { data } = await apiClient.get<ApiResponse<OrderRecord[]>>('/admin/orders', { params });
-    return {
-      items: data.data,
-      meta: data.meta ?? { page: 1, pageSize: 10, totalItems: data.data.length, totalPages: 1 },
-    };
+    const { sessions } = await fetchAgentWorkspaceSnapshot();
+    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 30));
+
+    const orders: OrderRecord[] = detailed.flatMap((s) =>
+      (s.invoices ?? []).map((inv) => ({
+        id: inv.id,
+        orderNumber: inv.invoiceNumber,
+        customerId: s.customer.id ?? `cust-${s.customer.customerNumber}`,
+        customerName: s.customer.name || `Customer #${s.customer.customerNumber}`,
+        customerEmail: s.customer.email || '—',
+        companyName: `Customer #${s.customer.customerNumber}`,
+        serviceId: s.category,
+        serviceName: `${s.category} Technical Support`,
+        subtotal: Number(inv.subtotal),
+        taxAmount: Number(inv.taxAmount),
+        finalPayableAmount: Number(inv.totalAmount),
+        currency: inv.currency,
+        paymentProvider: inv.paymentUrl ? 'paypal' : 'unconfirmed',
+        paymentStatus: mapInvoiceStatusToPaymentStatus(inv.status),
+        onboardingStatus: 'completed',
+        onboardingSessionId: s.id,
+        createdAt: inv.createdAt,
+        updatedAt: inv.createdAt,
+      }))
+    );
+
+    return paginateAndFilter(
+      orders,
+      params,
+      (o, q) =>
+        o.orderNumber.toLowerCase().includes(q) ||
+        o.customerName.toLowerCase().includes(q) ||
+        o.serviceName.toLowerCase().includes(q),
+      (o) => o.paymentStatus
+    );
   },
 
   async getPayments(params: ListQueryParams = {}): Promise<PaginatedResult<PaymentTransaction>> {
@@ -141,16 +404,42 @@ export const adminService = {
       );
     }
 
-    const { data } = await apiClient.get<ApiResponse<PaymentTransaction[]>>('/admin/payments', {
+    const { sessions } = await fetchAgentWorkspaceSnapshot();
+    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 30));
+
+    const payments: PaymentTransaction[] = detailed.flatMap((s) =>
+      (s.invoices ?? []).map((inv) => ({
+        id: inv.id,
+        transactionId: inv.invoiceNumber,
+        orderId: inv.id,
+        orderNumber: inv.invoiceNumber,
+        customerId: s.customer.id ?? `cust-${s.customer.customerNumber}`,
+        customerName: s.customer.name || `Customer #${s.customer.customerNumber}`,
+        customerEmail: s.customer.email || '—',
+        serviceName: `${s.category} Technical Support`,
+        amount: Number(inv.totalAmount),
+        currency: inv.currency,
+        provider: inv.paymentUrl ? 'paypal' : 'unconfirmed',
+        status: mapInvoiceStatusToPaymentStatus(inv.status),
+        paidAt: inv.paidAt || inv.createdAt,
+        refundSupportedByBackend: false,
+      }))
+    );
+
+    return paginateAndFilter(
+      payments,
       params,
-    });
-    return {
-      items: data.data,
-      meta: data.meta ?? { page: 1, pageSize: 10, totalItems: data.data.length, totalPages: 1 },
-    };
+      (p, q) =>
+        p.transactionId.toLowerCase().includes(q) ||
+        p.orderNumber.toLowerCase().includes(q) ||
+        p.customerName.toLowerCase().includes(q),
+      (p) => p.status
+    );
   },
 
-  async getOnboardingRecords(params: ListQueryParams = {}): Promise<PaginatedResult<OnboardingSession>> {
+  async getOnboardingRecords(
+    params: ListQueryParams = {}
+  ): Promise<PaginatedResult<OnboardingSession>> {
     if (env.useMockApi) {
       await mockDelay(250);
       const db = readMockDb();
@@ -165,16 +454,74 @@ export const adminService = {
       );
     }
 
-    const { data } = await apiClient.get<ApiResponse<OnboardingSession[]>>('/admin/onboarding', {
+    const { queue, sessions } = await fetchAgentWorkspaceSnapshot();
+    const records: OnboardingSession[] = [...queue, ...sessions].map((s) => ({
+      sessionId: s.id,
+      orderId: s.id,
+      customerId: s.customer.id ?? `cust-${s.customer.customerNumber}`,
+      customerName: s.customer.name || `Customer #${s.customer.customerNumber}`,
+      companyName: `Customer #${s.customer.customerNumber}`,
+      serviceId: s.category,
+      serviceName: `${s.category} Support`,
+      status: 'completed',
+      currentQuestionIndex: 5,
+      completionPercentage: 100,
+      answers: [
+        {
+          questionId: 'q1-name',
+          questionOrder: 1,
+          questionPrompt: 'What is your full name?',
+          answer: s.customer.name || `Customer #${s.customer.customerNumber}`,
+          answeredAt: s.createdAt,
+        },
+        {
+          questionId: 'q2-email',
+          questionOrder: 2,
+          questionPrompt: 'What is your email address?',
+          answer: s.customer.email || 'Hidden until session accepted',
+          answeredAt: s.createdAt,
+        },
+        {
+          questionId: 'q3-phone',
+          questionOrder: 3,
+          questionPrompt: 'What is your contact number?',
+          answer: s.customer.phone || 'Hidden until session accepted',
+          answeredAt: s.createdAt,
+        },
+        {
+          questionId: 'q4-category',
+          questionOrder: 4,
+          questionPrompt: 'Which service do you require assistance with?',
+          answer: s.category,
+          answeredAt: s.createdAt,
+        },
+        {
+          questionId: 'q5-issue',
+          questionOrder: 5,
+          questionPrompt: 'Please describe the technical issue you are experiencing.',
+          answer: s.issue,
+          answeredAt: s.createdAt,
+        },
+      ],
+      aiEnabled: false,
+      startedAt: s.createdAt,
+      completedAt: s.createdAt,
+    }));
+
+    return paginateAndFilter(
+      records,
       params,
-    });
-    return {
-      items: data.data,
-      meta: data.meta ?? { page: 1, pageSize: 10, totalItems: data.data.length, totalPages: 1 },
-    };
+      (s, q) =>
+        s.customerName.toLowerCase().includes(q) ||
+        s.companyName.toLowerCase().includes(q) ||
+        s.serviceName.toLowerCase().includes(q),
+      (s) => s.status
+    );
   },
 
-  async getConversations(params: ListQueryParams = {}): Promise<PaginatedResult<CustomerConversation>> {
+  async getConversations(
+    params: ListQueryParams = {}
+  ): Promise<PaginatedResult<CustomerConversation>> {
     if (env.useMockApi) {
       await mockDelay(250);
       const db = readMockDb();
@@ -189,14 +536,54 @@ export const adminService = {
       );
     }
 
-    const { data } = await apiClient.get<ApiResponse<CustomerConversation[]>>(
-      '/admin/conversations',
-      { params }
+    const { queue, sessions } = await fetchAgentWorkspaceSnapshot();
+    const convos: CustomerConversation[] = [...queue, ...sessions].map((s) => {
+      const mappedStatus: ConversationStatus =
+        s.status === 'CLOSED' ? 'resolved' : s.status === 'PENDING' ? 'escalated' : 'active';
+      const messages: CustomerConversation['messages'] = [
+        {
+          id: `${s.id}-issue`,
+          role: 'user',
+          content: `**Reported Issue (${s.category} • ${s.mode?.replaceAll('_', ' ') || 'SUPPORT'}):**\n\n${s.issue}`,
+          timestamp: s.createdAt,
+          stage: 'onboarding',
+        },
+      ];
+      if (s.diagnosis) {
+        messages.push({
+          id: `${s.id}-diag`,
+          role: 'assistant',
+          content: `**Assigned Engineer Diagnosis:**\n\n${s.diagnosis}`,
+          timestamp: s.closedAt || s.assignedAt || s.createdAt,
+          stage: 'ai',
+        });
+      }
+
+      return {
+        id: s.id,
+        sessionId: s.id,
+        customerId: s.customer.id ?? `cust-${s.customer.customerNumber}`,
+        customerName: s.customer.name || `Customer #${s.customer.customerNumber}`,
+        companyName: `Customer #${s.customer.customerNumber}`,
+        serviceName: `${s.category} Support`,
+        status: mappedStatus,
+        escalationRequested: s.status === 'PENDING',
+        escalationReason: s.status === 'PENDING' ? 'Awaiting administrator assignment' : undefined,
+        startedAt: s.createdAt,
+        lastMessageAt: s.closedAt || s.assignedAt || s.createdAt,
+        messages,
+      };
+    });
+
+    return paginateAndFilter(
+      convos,
+      params,
+      (c, q) =>
+        c.customerName.toLowerCase().includes(q) ||
+        c.companyName.toLowerCase().includes(q) ||
+        c.serviceName.toLowerCase().includes(q),
+      (c) => c.status
     );
-    return {
-      items: data.data,
-      meta: data.meta ?? { page: 1, pageSize: 10, totalItems: data.data.length, totalPages: 1 },
-    };
   },
 
   async getAllServicesAdmin(): Promise<CorporateService[]> {
@@ -204,8 +591,7 @@ export const adminService = {
       await mockDelay(200);
       return readMockDb().services;
     }
-    const { data } = await apiClient.get<ApiResponse<CorporateService[]>>('/admin/services');
-    return data.data;
+    return customerService.getServices();
   },
 
   async saveServiceAdmin(service: CorporateService): Promise<CorporateService> {
@@ -228,7 +614,7 @@ export const adminService = {
       writeMockDb(db);
       return service;
     }
-    const { data } = await apiClient.post<ApiResponse<CorporateService>>('/admin/services', service);
+    const { data } = await apiClient.post<ApiResponse<CorporateService>>('/services', service);
     return data.data;
   },
 
@@ -249,8 +635,8 @@ export const adminService = {
       return target;
     }
     const { data } = await apiClient.patch<ApiResponse<CorporateService>>(
-      `/admin/services/${serviceId}`,
-      { isActive }
+      `/services/${serviceId}`,
+      { active: isActive }
     );
     return data.data;
   },
@@ -260,8 +646,16 @@ export const adminService = {
       await mockDelay(150);
       return readMockDb().notifications;
     }
-    const { data } = await apiClient.get<ApiResponse<AdminNotification[]>>('/admin/notifications');
-    return data.data;
+    const { queue } = await fetchAgentWorkspaceSnapshot();
+    const readIds = getReadNotifIds();
+    return queue.map((item) => ({
+      id: item.id,
+      category: 'escalation' as const,
+      title: `Pending ${item.category} Request (#${item.customer.customerNumber})`,
+      description: `${item.mode?.replaceAll('_', ' ') || 'SUPPORT'} — ${item.issue.slice(0, 90)}`,
+      createdAt: item.createdAt,
+      read: readIds.has(item.id),
+    }));
   },
 
   async markAllNotificationsRead(): Promise<void> {
@@ -271,6 +665,7 @@ export const adminService = {
       writeMockDb(db);
       return;
     }
-    await apiClient.post('/admin/notifications/mark-read');
+    const { queue } = await fetchAgentWorkspaceSnapshot();
+    saveReadNotifIds(queue.map((q) => q.id));
   },
 };

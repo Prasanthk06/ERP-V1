@@ -42,6 +42,7 @@ export const getQuestions = asyncHandler(
 
 export const createGuestCustomer = asyncHandler(
     async (req, res) => {
+        res.set("Cache-Control", "no-store");
 
         const {
             name,
@@ -78,6 +79,18 @@ export const createGuestCustomer = asyncHandler(
                 `;
 
                 const customerNumber = rows[0].number;
+                if (
+                    !Number.isInteger(customerNumber) ||
+                    customerNumber < 1000000 ||
+                    customerNumber > 9999999
+                ) {
+
+                    throw new ApiError(
+                        503,
+                        "Customer registration temporarily unavailable"
+                    );
+
+                }
 
                 const customer = await tx.customer.create({
 
@@ -182,6 +195,8 @@ export const selectSupportMode = asyncHandler(
 
                 id: req.guestSession.id,
 
+                guestTokenHash : req.guestTokenHash, 
+
                 status: "PENDING",
 
                 agentId: null,
@@ -207,7 +222,13 @@ export const selectSupportMode = asyncHandler(
         const session = await prisma.supportSession.findUnique({
 
             where: {
-                id: req.guestSession.id
+                id: req.guestSession.id,
+
+                guestTokenHash : req.guestTokenHash,
+
+                guestTokenExpiresAt:{
+                    gt: new Date()
+                }
             },
 
             select: {
@@ -340,63 +361,92 @@ export const selectSupportMode = asyncHandler(
 
 // ==================== GET GUEST SESSION ====================
 
+
+// ==================== GET GUEST SESSION ====================
+
 export const getGuestSession = asyncHandler(
     async (req, res) => {
 
-        const session = await prisma.supportSession.findUnique({
+        const session =
+            await prisma.supportSession.findFirst({
 
-            where: {
-                id: req.guestSession.id
-            },
+                where: {
 
-            select: {
+                    id: req.guestSession.id,
 
-                id: true,
-                category: true,
-                issue: true,
-                mode: true,
-                status: true,
-                assignedAt: true,
-                closedAt: true,
-                createdAt: true,
+                    guestTokenHash:
+                        req.guestTokenHash,
 
-                customer: {
-                    select: {
-                        customerNumber: true,
-                        name: true
+                    guestTokenExpiresAt: {
+                        gt: new Date()
+                    },
+
+                    status: {
+                        in: [
+                            "PENDING",
+                            "ACTIVE",
+                            "CLOSED"
+                        ]
                     }
+
                 },
 
-                agent: {
-                    select: {
-                        id: true,
-                        name: true
-                    }
-                },
+                select: {
 
-                superTechnician: {
-                    select: {
-                        id: true,
-                        name: true
-                    }
-                },
+                    id: true,
+                    category: true,
+                    issue: true,
+                    mode: true,
+                    status: true,
+                    assignedAt: true,
+                    closedAt: true,
+                    createdAt: true,
 
-                escalatedAt: true
+                    customer: {
 
-            }
+                        select: {
+                            customerNumber: true,
+                            name: true
+                        }
 
-        });
+                    },
+
+                    agent: {
+
+                        select: {
+                            id: true,
+                            name: true
+                        }
+
+                    },
+
+                    superTechnician: {
+
+                        select: {
+                            id: true,
+                            name: true
+                        }
+
+                    },
+
+                    escalatedAt: true
+
+                }
+
+            });
 
         if (!session) {
 
             throw new ApiError(
-                404,
-                "Support session not found"
+                401,
+                "Guest session invalid or expired"
             );
 
         }
 
-        res.status(200).json({
+        res.set("Cache-Control", "no-store");
+
+        return res.status(200).json({
 
             success: true,
 
@@ -406,3 +456,4 @@ export const getGuestSession = asyncHandler(
 
     }
 );
+

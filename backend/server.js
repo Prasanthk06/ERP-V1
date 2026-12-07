@@ -9,7 +9,7 @@ import {
     initializeSocket
 } from "./src/config/socket.js";
 
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT || 5000);
 
 let server;
 let io;
@@ -19,6 +19,14 @@ let shuttingDown = false;
 
 const startServer = async () => {
     try {
+
+        if (
+            !Number.isInteger(PORT) ||
+            PORT < 1 ||
+            PORT > 65535
+        ) {
+            throw new Error("Invalid server port");
+        }
 
         // Validate environment variables
         if (!process.env.DATABASE_URL) {
@@ -38,7 +46,21 @@ const startServer = async () => {
         console.log("PostgreSQL connected successfully");
 
         // Create HTTP server
-        server = http.createServer(app);
+        // ==================== SECURE HTTP SERVER ====================
+
+            server = http.createServer({
+
+                maxHeaderSize: 16 * 1024,
+
+                requestTimeout: 30000,
+
+                headersTimeout: 15000,
+
+                keepAliveTimeout: 5000
+
+            }, app);
+
+            server.maxHeadersCount = 100;
 
         // Initialize Socket.IO
         io = initializeSocket(server);

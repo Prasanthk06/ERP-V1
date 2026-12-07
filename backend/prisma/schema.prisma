@@ -81,6 +81,11 @@ enum InvoicePaymentMethod {
   CREDIT_DEBIT_CARD
 }
 
+enum InvoiceSource {
+  SUPPORT_SESSION
+  DIRECT_CALL
+}
+
 // ==================== USERS ====================
 
 model User {
@@ -97,6 +102,7 @@ model User {
   assignedSupport  SupportSession[] @relation("AssignedAgent")
   escalatedSupport SupportSession[] @relation("AssignedSuperTechnician")
   messages         Message[]
+  createdInvoices  Invoice[]        @relation("InvoiceCreatedBy")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -118,6 +124,7 @@ model Customer {
 
   orders          Order[]
   supportSessions SupportSession[]
+  invoices        Invoice[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -308,12 +315,23 @@ model NotificationLog {
   updatedAt DateTime  @updatedAt
 }
 
-// ==================== Invoice ====================
+// ==================== INVOICE ====================
+
 model Invoice {
-  id               String        @id @default(uuid())
-  invoiceNumber    String        @unique
-  supportSessionId String
-  status           InvoiceStatus @default(DRAFT)
+  id            String @id @default(uuid())
+  invoiceNumber String @unique
+
+  // ==================== INVOICE ASSOCIATIONS ====================
+
+  supportSessionId String?
+  customerId       String?
+  createdById      String?
+
+  source InvoiceSource @default(SUPPORT_SESSION)
+
+  status InvoiceStatus @default(DRAFT)
+
+  // ==================== BILLING ====================
 
   currency       String          @default("USD")
   billingCountry BillingCountry?
@@ -323,25 +341,53 @@ model Invoice {
   discount    Decimal @default(0) @db.Decimal(12, 2)
   totalAmount Decimal @db.Decimal(12, 2)
 
+  // ==================== PAYMENT ====================
+
   paypalInvoiceId String? @unique
   paymentUrl      String?
-  publicTokenHash String? @unique
 
-  notes   String?
+  // ==================== PUBLIC LINK SECURITY ====================
+
+  publicTokenHash      String?   @unique
+  publicTokenExpiresAt DateTime?
+  publicTokenRevokedAt DateTime?
+
+  // ==================== EMPLOYEE CONFIGURED TIMER ====================
+
+  paymentValidityMinutes Int @default(43200)
+
+  // ==================== ADDITIONAL DETAILS ====================
+
+  notes            String?
+  serviceDiagnosis String?
+
   dueDate DateTime?
   sentAt  DateTime?
   paidAt  DateTime?
 
-  supportSession SupportSession @relation(fields: [supportSessionId], references: [id])
+  // ==================== RELATIONSHIPS ====================
+
+  supportSession SupportSession? @relation(fields: [supportSessionId], references: [id], onDelete: Restrict)
+
+  customer Customer? @relation(fields: [customerId], references: [id], onDelete: Restrict)
+
+  createdBy User? @relation("InvoiceCreatedBy", fields: [createdById], references: [id])
 
   items    InvoiceItem[]
   payments InvoicePayment[]
 
+  // ==================== TIMESTAMPS ====================
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  // ==================== INDEXES ====================
+
   @@index([status])
   @@index([supportSessionId])
+  @@index([customerId])
+  @@index([createdById])
+  @@index([publicTokenExpiresAt])
 }
 
 // ==================== INVOICE ITEM ====================
@@ -362,6 +408,8 @@ model InvoiceItem {
   @@index([invoiceId])
 }
 
+// ==================== INVOICE PAYMENT ====================
+
 model InvoicePayment {
   id        String @id @default(uuid())
   invoiceId String
@@ -372,10 +420,14 @@ model InvoicePayment {
   paypalOrderId String? @unique
   captureId     String? @unique
 
+  // ==================== IDEMPOTENCY ====================
+
   createRequestId  String @unique @default(uuid())
   captureRequestId String @unique @default(uuid())
 
   approvalUrl String?
+
+  // ==================== PAYMENT AMOUNT ====================
 
   amount   Decimal @db.Decimal(12, 2)
   currency String
@@ -383,12 +435,15 @@ model InvoicePayment {
   billingCountry BillingCountry
   payerCountry   String?
 
-  // Card-specific information
+  // ==================== CARD INFORMATION ====================
+
   cardBrand            String?
   cardLastDigits       String?
   cardBillingCountry   String?
   liabilityShift       String?
   authenticationStatus String?
+
+  // ==================== PAYMENT STATUS ====================
 
   status PaymentStatus @default(CREATED)
 

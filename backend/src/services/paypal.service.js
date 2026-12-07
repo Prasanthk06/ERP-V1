@@ -4,6 +4,18 @@ import ApiError from "../utils/ApiError.js";
 const BASE_URL = process.env.PAYPAL_BASE_URL ||
     "https://api-m.sandbox.paypal.com";
 
+
+if (
+    process.env.PAYPAL_MODE !== "sandbox" ||
+    BASE_URL !== "https://api-m.sandbox.paypal.com"
+) {
+
+    throw new Error(
+        "Only the official PayPal Sandbox API is currently permitted"
+    );
+
+}
+
 // ==================== ACCESS TOKEN ====================
 
 export const getPayPalAccessToken = async () => {
@@ -30,6 +42,8 @@ export const getPayPalAccessToken = async () => {
                 "Content-Type":
                     "application/x-www-form-urlencoded"
             },
+            maxRedirects:0,
+
             timeout: 15000
         }
     );
@@ -121,35 +135,94 @@ export const getPayPalOrder = async (paypalOrderId) => {
 
 // ==================== WEBHOOK VERIFICATION ====================
 
+
+// ==================== WEBHOOK SIGNATURE VERIFICATION ====================
+
 export const verifyPayPalWebhook = async (
+
     headers,
-    event
+
+    event,
+
+    rawBody
+
 ) => {
 
-    if (!process.env.PAYPAL_WEBHOOK_ID) {
+    const webhookId =
+        process.env.PAYPAL_WEBHOOK_ID;
+
+    if (!webhookId) {
+
         throw new ApiError(
             503,
             "PayPal webhook not configured"
         );
+
     }
 
-    const result = await paypalRequest(
-        "POST",
-        "/v1/notifications/verify-webhook-signature",
-        {
-            auth_algo: headers["paypal-auth-algo"],
-            cert_url: headers["paypal-cert-url"],
-            transmission_id: headers["paypal-transmission-id"],
-            transmission_sig: headers["paypal-transmission-sig"],
-            transmission_time: headers["paypal-transmission-time"],
+    if (
+        typeof rawBody !== "string" ||
+        !rawBody
+    ) {
 
-            webhook_id: process.env.PAYPAL_WEBHOOK_ID,
-            webhook_event: event
-        }
+        throw new ApiError(
+            400,
+            "Original webhook body unavailable"
+        );
+
+    }
+
+    const verificationFields = {
+
+        auth_algo:
+            headers["paypal-auth-algo"],
+
+        cert_url:
+            headers["paypal-cert-url"],
+
+        transmission_id:
+            headers["paypal-transmission-id"],
+
+        transmission_sig:
+            headers["paypal-transmission-sig"],
+
+        transmission_time:
+            headers["paypal-transmission-time"],
+
+        webhook_id: webhookId
+
+    };
+
+    const serializedFields =
+        JSON.stringify(verificationFields);
+
+    // Embed the original event JSON without
+    // reserializing the event itself.
+
+    const requestBody =
+
+        serializedFields.slice(0, -1) +
+
+        ',"webhook_event":' +
+
+        rawBody +
+
+        "}";
+
+    const result = await paypalRequest(
+
+        "POST",
+
+        "/v1/notifications/verify-webhook-signature",
+
+        requestBody
+
     );
 
     return result.verification_status === "SUCCESS";
+
 };
+
 
 // ==================== CREATE INVOICE PAYPAL ORDER ====================
 

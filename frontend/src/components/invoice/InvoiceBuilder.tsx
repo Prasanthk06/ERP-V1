@@ -30,8 +30,11 @@ import type {
 // ==================== PROPS ====================
 
 interface InvoiceBuilderProps {
-  sessionId: string;
-  customerNumber: number;
+  sessionId?: string;
+  customerId?: string;
+  customerNumber: number | null;
+  draftInvoiceId?: string;
+  onInvoiceChanged?: () => void;
   customerName: string;
   existingDiagnosis?: string | null;
 }
@@ -55,6 +58,9 @@ export const InvoiceBuilder: React.FC<
   InvoiceBuilderProps
 > = ({
   sessionId,
+  customerId,
+  draftInvoiceId,
+  onInvoiceChanged,
   customerNumber,
   customerName,
   existingDiagnosis,
@@ -91,6 +97,10 @@ export const InvoiceBuilder: React.FC<
   const [discount, setDiscount] = useState('0');
 
   const [notes, setNotes] = useState('');
+  const [validity, setValidity] = useState('30');
+  const [validityUnit, setValidityUnit] = useState<'minutes' | 'hours' | 'days'>('days');
+  const paymentValidityMinutes = Number(validity) * ({ minutes: 1, hours: 60, days: 1440 }[validityUnit]);
+  const validTimer = /^\d+$/.test(validity) && Number.isSafeInteger(paymentValidityMinutes) && paymentValidityMinutes >= 1 && paymentValidityMinutes <= 43200;
 
   const [invoice, setInvoice] =
     useState<Invoice | null>(null);
@@ -118,6 +128,22 @@ export const InvoiceBuilder: React.FC<
     async function load() {
 
       try {
+
+        if (!sessionId) {
+          if (!customerId) throw new Error('Customer is required.');
+          if (draftInvoiceId) {
+            const draft = await invoiceService.getById(draftInvoiceId);
+            if (draft.customerId !== customerId || draft.source !== 'DIRECT_CALL') {
+              throw new Error('Invoice does not belong to this customer.');
+            }
+            if (!cancelled) {
+              setInvoice(draft);
+              setDiagnosis(draft.serviceDiagnosis ?? '');
+              setDiagnosisSaved(true);
+            }
+          }
+          return;
+        }
 
         const session =
           await invoiceService.getSessionDetails(
@@ -165,7 +191,7 @@ export const InvoiceBuilder: React.FC<
       cancelled = true;
     };
 
-  }, [sessionId]);
+  }, [sessionId, customerId, draftInvoiceId]);
 
   // ==================== PREVIEW TOTALS ====================
 
@@ -269,15 +295,17 @@ export const InvoiceBuilder: React.FC<
 
     try {
 
-      await invoiceService.saveDiagnosis(
-        sessionId,
-        value
-      );
+      if (sessionId) {
+        await invoiceService.saveDiagnosis(sessionId, value);
+      } else {
+        if (!customerId) throw new Error('Customer is required.');
+        // Direct-call diagnosis is stored with the invoice, not a session.
+      }
 
       setDiagnosisSaved(true);
 
       toast.success(
-        'Technical diagnosis saved successfully.'
+        sessionId ? 'Technical diagnosis saved successfully.' : 'Diagnosis ready to include in invoice.'
       );
 
     } catch (err) {
@@ -326,6 +354,16 @@ export const InvoiceBuilder: React.FC<
 
       return;
 
+    }
+
+    if (!validTimer) {
+      setError('Payment link validity must be between 1 minute and 30 days.');
+      return;
+    }
+
+    if (!sessionId && !customerId) {
+      setError('Customer is required.');
+      return;
     }
 
     const invalidItem = items.some(item =>
@@ -377,9 +415,7 @@ export const InvoiceBuilder: React.FC<
 
     try {
 
-      const result = await invoiceService.create({
-
-        supportSessionId: sessionId,
+      const payload = {
 
         billingCountry,
 
@@ -396,10 +432,19 @@ export const InvoiceBuilder: React.FC<
         discount,
 
         notes: notes.trim(),
+        paymentValidityMinutes,
+      };
 
-      });
+      const result = sessionId
+        ? await invoiceService.create({ ...payload, supportSessionId: sessionId })
+        : await invoiceService.createStandalone({
+            ...payload,
+            customerId: customerId!,
+            serviceDiagnosis: diagnosis.trim(),
+          });
 
       setInvoice(result);
+      onInvoiceChanged?.();
 
       toast.success(
         'Draft invoice generated successfully.'
@@ -449,13 +494,13 @@ export const InvoiceBuilder: React.FC<
               ...previous,
               status: result.status,
               paymentUrl: result.paymentUrl,
+              publicTokenExpiresAt: result.expiresAt ?? result.publicTokenExpiresAt,
             }
           : null
       );
 
-      toast.success(
-        'Customer invoice link generated.'
-      );
+      onInvoiceChanged?.();
+      toast.success('Customer invoice link generated.');
 
     } catch (err) {
 
@@ -559,7 +604,7 @@ export const InvoiceBuilder: React.FC<
 
             <Save className="h-4 w-4" />
 
-            Save Diagnosis
+            {sessionId ? "Save Diagnosis" : "Confirm Diagnosis"}
 
           </Button>
 
@@ -569,7 +614,7 @@ export const InvoiceBuilder: React.FC<
 
               <CheckCircle2 className="h-4 w-4" />
 
-              Saved
+              {sessionId ? "Saved" : "Ready to include in invoice"}
 
             </span>
 
@@ -597,7 +642,7 @@ export const InvoiceBuilder: React.FC<
 
             <p className="text-sm text-slate-500">
 
-              {customerName} — #{customerNumber}
+              {customerName}{customerNumber != null ? ` — #${customerNumber}` : ""}
 
             </p>
 
@@ -980,6 +1025,27 @@ export const InvoiceBuilder: React.FC<
 
             />
 
+            {/* PAYMENT LINK VALIDITY */}
+            <div className="space-y-2 border border-slate-200 bg-slate-50 p-4">
+              <label htmlFor="invoice-validity" className="block text-sm font-semibold">
+                Payment link validity
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <input id="invoice-validity" type="number" min={1} step={1}
+                  value={validity} disabled={disabled} className={inputClass}
+                  onChange={event => setValidity(event.target.value)} />
+                <select aria-label="Payment validity unit" value={validityUnit}
+                  disabled={disabled} className={inputClass}
+                  onChange={event => setValidityUnit(event.target.value as typeof validityUnit)}>
+                  <option value="minutes">Minutes</option>
+                  <option value="hours">Hours</option>
+                  <option value="days">Days</option>
+                </select>
+              </div>
+              <p className="text-xs text-slate-600">Countdown starts when the invoice is published. Validity: 1 minute to 30 days.</p>
+              {!validTimer && <p className="text-xs text-red-700">Enter a valid duration.</p>}
+            </div>
+
             {/* INVOICE TOTALS */}
 
             <div className="space-y-3 border-t border-slate-200 pt-4 text-sm">
@@ -1054,7 +1120,7 @@ export const InvoiceBuilder: React.FC<
 
               type="button"
 
-              disabled={disabled || !diagnosisSaved}
+              disabled={disabled || !diagnosisSaved || !validTimer}
 
               onClick={generateInvoice}
 
@@ -1097,6 +1163,9 @@ export const InvoiceBuilder: React.FC<
               Status: {invoice.status}
 
             </p>
+            {invoice.paymentValidityMinutes != null && (
+              <p className="text-sm">Payment validity: {invoice.paymentValidityMinutes} minutes</p>
+            )}
 
             <p className="text-sm">
 
@@ -1220,6 +1289,14 @@ export const InvoiceBuilder: React.FC<
               Customer Invoice Link
 
             </h3>
+            {published.expiresAt && (
+              <p className="text-sm font-semibold text-slate-700">
+                Payment deadline: {new Date(published.expiresAt).toLocaleString()}
+              </p>
+            )}
+            {published.emailStatus === 'FAILED' && (
+              <p className="text-sm text-amber-700">Email delivery failed. Copy the link and share it securely.</p>
+            )}
 
             <input
 

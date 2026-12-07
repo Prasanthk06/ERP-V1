@@ -14,16 +14,53 @@ import {
     escapeSlackText
 } from "../services/slack.service.js";
 
+
 const createStaffSchema = z.object({
-    name: z.string().trim().min(2).max(100),
-    email: z.string().trim().email(),
-    password: z
-        .string()
-        .min(12, "Password must be at least 12 characters")
-        .refine((val) => Buffer.byteLength(val, "utf8") <= 72, "Password too long"),
-    role: z.enum(["AGENT", "SUPER_TECHNICIAN", "ADMIN"]),
-    maxConcurrentCalls: z.number().int().min(1).max(25).optional(),
-});
+
+    name: z.string()
+        .trim()
+        .min(2)
+        .max(100),
+
+    email: z.string()
+        .trim()
+        .max(254)
+        .email()
+        .transform(value => value.toLowerCase()),
+
+    password: z.string()
+
+        .min(
+            15,
+            "Password must be at least 15 characters"
+        )
+
+        .refine(
+            value => Buffer.byteLength(
+                value,
+                "utf8"
+            ) <= 72,
+            "Password is too long"
+        )
+
+        .refine(
+            value => !value.includes("\0"),
+            "Invalid password"
+        ),
+
+    role: z.enum([
+        "AGENT",
+        "SUPER_TECHNICIAN"
+    ]),
+
+    maxConcurrentCalls: z.number()
+        .int()
+        .min(1)
+        .max(25)
+        .optional()
+
+}).strict();
+
 
 const assignSessionSchema = z.object({
 
@@ -36,10 +73,29 @@ const assignSessionSchema = z.object({
 
 }).strict();
 
+
 const staffStatusSchema = z.object({
+
     active: z.boolean().optional(),
-    maxConcurrentCalls: z.number().int().min(1).max(25).optional(),
-});
+
+    maxConcurrentCalls: z.number()
+        .int()
+        .min(1)
+        .max(25)
+        .optional()
+
+}).strict().refine(
+
+    value =>
+        value.active !== undefined ||
+        value.maxConcurrentCalls !== undefined,
+
+    {
+        message: "At least one update field is required"
+    }
+
+);
+
 
 // ==================== DASHBOARD & DISPATCH OVERVIEW ====================
 
@@ -145,6 +201,18 @@ export const createStaffAccount = asyncHandler(async (req, res) => {
         },
     });
 
+    console.info("[SECURITY] Staff account created", {
+
+    administratorId: req.user.id,
+
+    staffId: created.id,
+
+    role: created.role,
+
+    timestamp: new Date().toISOString()
+
+   });
+
     res.status(201).json({
         success: true,
         message: "Staff account created successfully",
@@ -152,35 +220,188 @@ export const createStaffAccount = asyncHandler(async (req, res) => {
     });
 });
 
-export const updateStaffAccountStatus = asyncHandler(async (req, res) => {
-    const parsed = staffStatusSchema.safeParse(req.body);
-    if (!parsed.success) {
-        throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid update payload");
+
+// ==================== UPDATE STAFF ACCOUNT ====================
+
+export const updateStaffAccountStatus = asyncHandler(
+    async (req, res) => {
+
+        const idResult = z.string().uuid().safeParse(
+            req.params.id
+        );
+
+        if (!idResult.success) {
+
+            throw new ApiError(
+                400,
+                "Invalid employee ID"
+            );
+
+        }
+
+        const parsed = staffStatusSchema.safeParse(
+            req.body
+        );
+
+        if (!parsed.success) {
+
+            throw new ApiError(
+                400,
+                parsed.error.issues[0]?.message ||
+                "Invalid update payload"
+            );
+
+        }
+
+        const staffId = idResult.data;
+
+        // Prevent modification of the acting account.
+
+        if (staffId === req.user.id) {
+
+            throw new ApiError(
+                403,
+                "You cannot modify your own account here"
+            );
+
+        }
+
+        // ==================== SECURE STAFF UPDATE ====================
+
+        const updated = await prisma.$transaction(
+            async tx => {
+
+                const staff =
+                    await tx.user.findFirst({
+
+                        where: {
+
+                            id: staffId,
+
+                            role: {
+                                in: [
+                                    "AGENT",
+                                    "SUPER_TECHNICIAN"
+                                ]
+                            }
+
+                        },
+
+                        select: {
+
+                            id: true,
+                            active: true,
+                            role: true
+
+                        }
+
+                    });
+
+                if (!staff) {
+
+                    throw new ApiError(
+                        404,
+                        "Staff account not found"
+                    );
+
+                }
+
+                const result =
+                    await tx.user.updateMany({
+
+                        where: {
+
+                            id: staffId,
+
+                            role: {
+                                in: [
+                                    "AGENT",
+                                    "SUPER_TECHNICIAN"
+                                ]
+                            }
+
+                        },
+
+                        data: {
+
+                            ...(parsed.data.active !== undefined
+                                ? {
+                                    active: parsed.data.active
+                                }
+                                : {}
+                            ),
+
+                            ...(parsed.data.maxConcurrentCalls !== undefined
+                                ? {
+                                    maxConcurrentCalls:
+                                        parsed.data.maxConcurrentCalls
+                                }
+                                : {}
+                            )
+
+                        }
+
+                    });
+
+                if (result.count !== 1) {
+
+                    throw new ApiError(
+                        409,
+                        "Staff account could not be updated"
+                    );
+
+                }
+
+                return tx.user.findUnique({
+
+                    where: {
+                        id: staffId
+                    },
+
+                    select: {
+
+                        id: true,
+                        name: true,
+                        email: true,
+                        role: true,
+                        active: true,
+                        maxConcurrentCalls: true
+
+                    }
+
+                });
+
+            }
+        );
+
+        // ==================== ADMIN ACTIVITY LOG ====================
+
+        console.info("[SECURITY] Staff account updated", {
+
+            administratorId: req.user.id,
+
+            staffId: updated.id,
+
+            active: updated.active,
+
+            maxConcurrentCalls:
+                updated.maxConcurrentCalls,
+
+            timestamp: new Date().toISOString()
+
+        });
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: updated
+
+        });
+
     }
+);
 
-    const updated = await prisma.user.update({
-        where: { id: req.params.id },
-        data: {
-            ...(parsed.data.active !== undefined ? { active: parsed.data.active } : {}),
-            ...(parsed.data.maxConcurrentCalls !== undefined
-                ? { maxConcurrentCalls: parsed.data.maxConcurrentCalls }
-                : {}),
-        },
-        select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-            active: true,
-            maxConcurrentCalls: true,
-        },
-    });
-
-    res.status(200).json({
-        success: true,
-        data: updated,
-    });
-});
 
 // ==================== ADMIN SESSION DISPATCH & ROUND ROBIN ====================
 
@@ -512,15 +733,88 @@ export const getSupportSessions = asyncHandler(async (req, res) => {
     res.status(200).json({ success: true, data: sessions });
 });
 
-export const getConversation = asyncHandler(async (req, res) => {
-    const messages = await prisma.message.findMany({
-        where: { sessionId: req.params.id },
-        include: { sender: { select: { id: true, name: true, role: true } } },
-        orderBy: { createdAt: "asc" },
-    });
 
-    res.status(200).json({ success: true, data: messages });
-});
+// ==================== GET SUPPORT CONVERSATION ====================
+
+export const getConversation = asyncHandler(
+    async (req, res) => {
+
+        const idResult = z.string().uuid().safeParse(
+            req.params.id
+        );
+
+        if (!idResult.success) {
+
+            throw new ApiError(
+                400,
+                "Invalid support session ID"
+            );
+
+        }
+
+        const session =
+            await prisma.supportSession.findUnique({
+
+                where: {
+                    id: idResult.data
+                },
+
+                select: {
+                    id: true
+                }
+
+            });
+
+        if (!session) {
+
+            throw new ApiError(
+                404,
+                "Support session not found"
+            );
+
+        }
+
+        const messages =
+            await prisma.message.findMany({
+
+                where: {
+                    sessionId: session.id
+                },
+
+                include: {
+
+                    sender: {
+
+                        select: {
+                            id: true,
+                            name: true,
+                            role: true
+                        }
+
+                    }
+
+                },
+
+                orderBy: [
+                    { createdAt: "desc" },
+                    { id: "desc" }
+                ],
+
+                take: 200
+
+            });
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: messages.reverse()
+
+        });
+
+    }
+);
+
 
 export const getNotificationLogs = asyncHandler(async (req, res) => {
     const logs = await prisma.notificationLog.findMany({

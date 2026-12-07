@@ -7,6 +7,37 @@ import {
     validatePaymentRegion
 } from "../config/payment.config.js";
 
+// ==================== SAFE DECIMAL VALIDATION ====================
+
+function parsePositiveAmount(value) {
+
+    try {
+
+        const amount = new Prisma.Decimal(value);
+
+        if (
+            !amount.isFinite() ||
+            amount.lte(0) ||
+            amount.decimalPlaces() > 2
+        ) {
+
+            throw new Error("Invalid amount");
+
+        }
+
+        return amount;
+
+    } catch {
+
+        throw new ApiError(
+            400,
+            "Invalid payment amount"
+        );
+
+    }
+
+}
+
 // ==================== VERIFY ORDER ====================
 
 export const verifyInvoiceOrder = (
@@ -15,7 +46,35 @@ export const verifyInvoiceOrder = (
     payment
 ) => {
 
-    if (order.id !== payment.paypalOrderId) {
+    if (
+        !order ||
+        !invoice ||
+        !payment
+    ) {
+
+        throw new ApiError(
+            400,
+            "Invalid payment verification data"
+        );
+
+    }
+
+    if (
+        payment.invoiceId !== invoice.id ||
+        payment.provider !== "PAYPAL"
+    ) {
+
+        throw new ApiError(
+            400,
+            "Invalid invoice payment association"
+        );
+
+    }
+
+    if (
+        !payment.paypalOrderId ||
+        order.id !== payment.paypalOrderId
+    ) {
 
         throw new ApiError(
             400,
@@ -33,9 +92,28 @@ export const verifyInvoiceOrder = (
 
     }
 
+    validatePaymentRegion(
+        invoice.billingCountry,
+        invoice.currency
+    );
+
+    if (
+        payment.billingCountry !== invoice.billingCountry
+    ) {
+
+        throw new ApiError(
+            400,
+            "Invoice billing country mismatch"
+        );
+
+    }
+
     const units = order.purchase_units;
 
-    if (!Array.isArray(units) || units.length !== 1) {
+    if (
+        !Array.isArray(units) ||
+        units.length !== 1
+    ) {
 
         throw new ApiError(
             400,
@@ -70,15 +148,21 @@ export const verifyInvoiceOrder = (
 
     }
 
-    const expectedAmount =
-        new Prisma.Decimal(invoice.totalAmount);
+    const expectedAmount = parsePositiveAmount(
+        invoice.totalAmount
+    );
 
-    const actualAmount =
-        new Prisma.Decimal(unit.amount.value);
+    const actualAmount = parsePositiveAmount(
+        unit.amount.value
+    );
+
+    const storedAmount = parsePositiveAmount(
+        payment.amount
+    );
 
     if (
         !expectedAmount.equals(actualAmount) ||
-        !expectedAmount.equals(payment.amount)
+        !expectedAmount.equals(storedAmount)
     ) {
 
         throw new ApiError(
@@ -92,20 +176,50 @@ export const verifyInvoiceOrder = (
 
 };
 
-// ==================== VERIFY PAYER COUNTRY ====================
+// ==================== COUNTRY NORMALIZATION ====================
+
+function normalizeCountry(value) {
+
+    if (typeof value !== "string") {
+        return null;
+    }
+
+    const country = value
+        .trim()
+        .toUpperCase();
+
+    return /^[A-Z]{2}$/.test(country)
+        ? country
+        : null;
+
+}
+
+// ==================== VERIFY PAYPAL PAYER COUNTRY ====================
 
 export const verifyPayerCountry = (
     order,
     invoice
 ) => {
 
-    const paypalAccount = order.payment_source?.paypal;
+    const paypalAccount =
+        order.payment_source?.paypal;
 
-    const accountCountry =
-        paypalAccount?.address?.country_code;
+    if (!paypalAccount) {
 
-    const legacyCountry =
-        order.payer?.address?.country_code;
+        throw new ApiError(
+            403,
+            "Invalid PayPal wallet payment source"
+        );
+
+    }
+
+    const accountCountry = normalizeCountry(
+        paypalAccount.address?.country_code
+    );
+
+    const legacyCountry = normalizeCountry(
+        order.payer?.address?.country_code
+    );
 
     if (
         accountCountry &&
@@ -137,7 +251,9 @@ export const verifyPayerCountry = (
         invoice.currency
     );
 
-    if (payerCountry !== invoice.billingCountry) {
+    if (
+        payerCountry !== invoice.billingCountry
+    ) {
 
         throw new ApiError(
             403,
@@ -165,9 +281,12 @@ export const verifyInvoiceCapture = (
     );
 
     const captures =
-        unit.payments?.captures || [];
+        unit.payments?.captures;
 
-    if (captures.length !== 1) {
+    if (
+        !Array.isArray(captures) ||
+        captures.length !== 1
+    ) {
 
         throw new ApiError(
             409,
@@ -179,6 +298,7 @@ export const verifyInvoiceCapture = (
     const capture = captures[0];
 
     if (
+        typeof capture.id !== "string" ||
         !capture.id ||
         !capture.amount ||
         capture.amount.currency_code !== invoice.currency
@@ -191,11 +311,28 @@ export const verifyInvoiceCapture = (
 
     }
 
-    const capturedAmount =
-        new Prisma.Decimal(capture.amount.value);
+    if (
+        payment.captureId &&
+        payment.captureId !== capture.id
+    ) {
+
+        throw new ApiError(
+            409,
+            "Payment capture reference mismatch"
+        );
+
+    }
+
+    const capturedAmount = parsePositiveAmount(
+        capture.amount.value
+    );
+
+    const expectedAmount = parsePositiveAmount(
+        invoice.totalAmount
+    );
 
     if (
-        !capturedAmount.equals(invoice.totalAmount)
+        !capturedAmount.equals(expectedAmount)
     ) {
 
         throw new ApiError(
@@ -209,12 +346,6 @@ export const verifyInvoiceCapture = (
 
 };
 
-
-// ==================== VERIFY CARD BILLING COUNTRY ====================
-
-
-// ==================== VERIFY CARD BILLING COUNTRY ====================
-
 // ==================== VERIFY CARD BILLING COUNTRY ====================
 
 export const verifyCardBillingCountry = (
@@ -222,42 +353,26 @@ export const verifyCardBillingCountry = (
     invoice
 ) => {
 
-    const card = order.payment_source?.card;
+    const card =
+        order.payment_source?.card;
 
     if (!card) {
+
         throw new ApiError(
             403,
             "Unable to verify card payment source"
         );
-    }
 
-    // Always validate the invoice country and currency.
+    }
 
     validatePaymentRegion(
         invoice.billingCountry,
         invoice.currency
     );
 
-    const billingCountry =
+    const billingCountry = normalizeCountry(
         card.billing_address?.country_code
-            ?.trim()
-            .toUpperCase() || null;
-
-    const issuingCountry =
-        card.bin_details?.bin_country_code
-            ?.trim()
-            .toUpperCase() || null;
-
-    console.log("[CARD COUNTRY VERIFICATION]", {
-        orderStatus: order.status,
-        billingCountry,
-        issuingCountry,
-        invoiceCountry: invoice.billingCountry,
-        currency: invoice.currency
-    });
-
-    // If PayPal provides a billing country,
-    // it must match the invoice.
+    );
 
     if (billingCountry) {
 
@@ -269,29 +384,34 @@ export const verifyCardBillingCountry = (
         if (
             billingCountry !== invoice.billingCountry
         ) {
+
             throw new ApiError(
                 403,
                 "Card billing country does not match invoice billing country"
             );
+
         }
 
         return billingCountry;
 
     }
 
-    // Permit missing billing information ONLY
-    // during sandbox integration testing.
-    // Never treat the invoice country as verified.
+    // Temporary exception for sandbox testing only.
 
-    if (
+    const sandboxExceptionAllowed =
+
         process.env.PAYPAL_MODE === "sandbox" &&
+
         process.env.PAYPAL_BASE_URL ===
             "https://api-m.sandbox.paypal.com" &&
-        process.env.PAYPAL_ALLOW_UNVERIFIED_CARD_BILLING === "true"
-    ) {
+
+        process.env.PAYPAL_ALLOW_UNVERIFIED_CARD_BILLING ===
+            "true";
+
+    if (sandboxExceptionAllowed) {
 
         console.warn(
-            "[SANDBOX] Card billing country was not returned by PayPal."
+            "[SANDBOX] Card billing country could not be verified."
         );
 
         return null;

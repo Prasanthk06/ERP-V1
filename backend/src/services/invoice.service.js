@@ -1,48 +1,142 @@
+
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 
 import ApiError from "../utils/ApiError.js";
 
+const Decimal = Prisma.Decimal;
+
+const MAX_AMOUNT = new Decimal("9999999999.99");
+
+// ==================== VALIDATE MONEY ====================
+
+function parseMoney(value, allowZero = true) {
+
+    let amount;
+
+    try {
+
+        amount = new Decimal(value);
+
+    } catch {
+
+        throw new ApiError(
+            400,
+            "Invalid monetary amount"
+        );
+
+    }
+
+    if (
+        !amount.isFinite() ||
+        amount.lt(0) ||
+        amount.gt(MAX_AMOUNT) ||
+        amount.decimalPlaces() > 2 ||
+        (!allowZero && amount.lte(0))
+    ) {
+
+        throw new ApiError(
+            400,
+            "Invalid monetary amount"
+        );
+
+    }
+
+    return amount;
+
+}
+
 // ==================== CALCULATE INVOICE ====================
 
 export const calculateInvoice = (
     items,
-    taxAmount,
-    discount
+    taxAmount = "0",
+    discount = "0"
 ) => {
 
-    const Decimal = Prisma.Decimal;
+    if (
+        !Array.isArray(items) ||
+        items.length < 1 ||
+        items.length > 50
+    ) {
+
+        throw new ApiError(
+            400,
+            "Invalid invoice items"
+        );
+
+    }
 
     let subtotal = new Decimal(0);
 
     const calculatedItems = items.map(item => {
 
-        const unitPrice = new Decimal(item.unitPrice);
+        if (
+            !Number.isInteger(item.quantity) ||
+            item.quantity < 1 ||
+            item.quantity > 1000
+        ) {
+
+            throw new ApiError(
+                400,
+                "Invalid item quantity"
+            );
+
+        }
+
+        if (
+            typeof item.description !== "string" ||
+            item.description.trim().length < 3 ||
+            item.description.trim().length > 500
+        ) {
+
+            throw new ApiError(
+                400,
+                "Invalid item description"
+            );
+
+        }
+
+        const unitPrice = parseMoney(
+            item.unitPrice,
+            false
+        );
 
         const amount = unitPrice
             .mul(item.quantity)
             .toDecimalPlaces(2);
 
+        parseMoney(amount, false);
+
         subtotal = subtotal.plus(amount);
 
+        parseMoney(subtotal);
+
         return {
-            description: item.description,
+
+            description: item.description.trim(),
+
             quantity: item.quantity,
+
             unitPrice,
+
             amount
+
         };
 
     });
 
-    const tax = new Decimal(taxAmount);
+    const tax = parseMoney(taxAmount);
 
-    const discountValue = new Decimal(discount);
+    const discountValue = parseMoney(discount);
 
     if (discountValue.gt(subtotal)) {
+
         throw new ApiError(
             400,
             "Discount cannot exceed subtotal"
         );
+
     }
 
     const totalAmount = subtotal
@@ -50,36 +144,20 @@ export const calculateInvoice = (
         .minus(discountValue)
         .toDecimalPlaces(2);
 
-    if (totalAmount.lte(0)) {
-        throw new ApiError(
-            400,
-            "Invoice total must be positive"
-        );
-    }
-
-    const maximum = new Decimal("9999999999.99");
-
-    const amounts = [
-        subtotal,
-        tax,
-        discountValue,
-        totalAmount,
-        ...calculatedItems.map(item => item.amount)
-    ];
-
-    if (amounts.some(amount => amount.gt(maximum))) {
-        throw new ApiError(
-            400,
-            "Invoice amount exceeds supported limit"
-        );
-    }
+    parseMoney(totalAmount, false);
 
     return {
+
         items: calculatedItems,
+
         subtotal,
+
         taxAmount: tax,
+
         discount: discountValue,
+
         totalAmount
+
     };
 
 };
@@ -99,6 +177,33 @@ export const generateInvoiceNumber = () => {
 
 };
 
+// ==================== TOKEN EXPIRATION ====================
+
+export const getInvoiceTokenExpiry = () => {
+
+    const days = Number(
+        process.env.INVOICE_TOKEN_EXPIRY_DAYS || 30
+    );
+
+    if (
+        !Number.isInteger(days) ||
+        days < 1 ||
+        days > 365
+    ) {
+
+        throw new ApiError(
+            503,
+            "Invalid invoice expiration configuration"
+        );
+
+    }
+
+    return new Date(
+        Date.now() + days * 24 * 60 * 60 * 1000
+    );
+
+};
+
 // ==================== GENERATE PUBLIC TOKEN ====================
 
 export const generateInvoiceToken = () => {
@@ -113,15 +218,20 @@ export const generateInvoiceToken = () => {
         .digest("hex");
 
     return {
+
         token,
-        tokenHash
+
+        tokenHash,
+
+        expiresAt: getInvoiceTokenExpiry()
+
     };
 
 };
 
 // ==================== HASH PUBLIC TOKEN ====================
 
-export const hashInvoiceToken = (token) => {
+export const hashInvoiceToken = token => {
 
     return crypto
         .createHash("sha256")

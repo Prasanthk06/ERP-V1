@@ -27,11 +27,9 @@ const invoiceItemSchema = z.object({
 
 }).strict();
 
-// ==================== CREATE INVOICE ====================
+// ==================== COMMON INVOICE FIELDS ====================
 
-export const createInvoiceSchema = z.object({
-
-    supportSessionId: z.string().uuid(),
+const commonInvoiceFields = {
 
     billingCountry: z.enum(["US", "CA"]),
 
@@ -48,9 +46,19 @@ export const createInvoiceSchema = z.object({
     notes: z.string()
         .trim()
         .max(5000)
-        .optional()
+        .optional(),
 
-}).strict().superRefine((data, ctx) => {
+    paymentValidityMinutes: z.number()
+        .int()
+        .min(1)
+        .max(43200)
+        .default(43200)
+
+};
+
+// ==================== CURRENCY VALIDATION ====================
+
+function validateCurrency(data, ctx) {
 
     const expectedCurrency =
         data.billingCountry === "US"
@@ -60,11 +68,40 @@ export const createInvoiceSchema = z.object({
     if (data.currency !== expectedCurrency) {
 
         ctx.addIssue({
+
             code: "custom",
+
             path: ["currency"],
+
             message: `Expected currency: ${expectedCurrency}`
+
         });
 
     }
 
-});
+}
+
+// ==================== SESSION INVOICE ====================
+
+export const createInvoiceSchema = z.object({
+
+    supportSessionId: z.string().uuid(),
+
+    ...commonInvoiceFields
+
+}).strict().superRefine(validateCurrency);
+
+// ==================== STANDALONE INVOICE ====================
+
+export const createStandaloneInvoiceSchema = z.object({
+
+    customerId: z.string().uuid(),
+
+    serviceDiagnosis: z.string()
+        .trim()
+        .min(5)
+        .max(10000),
+
+    ...commonInvoiceFields
+
+}).strict().superRefine(validateCurrency);

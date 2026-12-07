@@ -2,6 +2,12 @@ import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
+import { z } from "zod";
+
+import {
+    reconcileInvoicePayment
+} from "../services/invoice-reconciliation.service.js";
+
 import {
     createPayPalOrder,
     capturePayPalOrder,
@@ -203,41 +209,128 @@ export const getPaymentStatus = asyncHandler(
     }
 );
 
+
+// ==================== WEBHOOK VALIDATION ====================
+
+const webhookEventSchema = z.object({
+
+    id: z.string()
+        .min(1)
+        .max(150),
+
+    event_type: z.string()
+        .min(1)
+        .max(100),
+
+    resource: z.object({}).passthrough()
+
+}).passthrough();
+
 // ==================== PAYPAL WEBHOOK ====================
 
 export const paypalWebhook = asyncHandler(
     async (req, res) => {
 
+        // ==================== REQUIRED HEADERS ====================
+
+        const requiredHeaders = [
+
+            "paypal-auth-algo",
+
+            "paypal-cert-url",
+
+            "paypal-transmission-id",
+
+            "paypal-transmission-sig",
+
+            "paypal-transmission-time"
+
+        ];
+
+        for (const header of requiredHeaders) {
+
+            if (
+                typeof req.headers[header] !== "string" ||
+                !req.headers[header]
+            ) {
+
+                throw new ApiError(
+                    400,
+                    "Invalid webhook headers"
+                );
+
+            }
+
+        }
+
+        // ==================== VALIDATE EVENT ====================
+
+        const parsed = webhookEventSchema.safeParse(
+            req.body
+        );
+
+        if (!parsed.success) {
+
+            throw new ApiError(
+                400,
+                "Invalid webhook payload"
+            );
+
+        }
+
         const event = req.body;
 
+        // ==================== VERIFY SIGNATURE ====================
+
         const verified = await verifyPayPalWebhook(
+
             req.headers,
-            event
+
+            event,
+
+            req.rawBody
+
         );
 
         if (!verified) {
+
             throw new ApiError(
                 400,
                 "Invalid webhook signature"
             );
+
         }
 
-        const record = await prisma.webhookEvent.upsert({
-            where: {
-                eventId: event.id
-            },
-            update: {},
-            create: {
-                eventId: event.id,
-                eventType: event.event_type
-            }
-        });
+        // ==================== EVENT DEDUPLICATION ====================
+
+        const record =
+            await prisma.webhookEvent.upsert({
+
+                where: {
+                    eventId: event.id
+                },
+
+                update: {},
+
+                create: {
+
+                    eventId: event.id,
+
+                    eventType: event.event_type
+
+                }
+
+            });
 
         if (record.processed) {
+
             return res.sendStatus(200);
+
         }
 
         try {
+
+            // ==================== COMPLETED CAPTURE ====================
 
             if (
                 event.event_type ===
@@ -248,61 +341,179 @@ export const paypalWebhook = asyncHandler(
                     event.resource?.supplementary_data
                         ?.related_ids?.order_id;
 
-                if (!paypalOrderId) {
+                const captureId =
+                    event.resource?.id;
+
+                if (
+                    typeof paypalOrderId !== "string" ||
+                    !paypalOrderId ||
+                    typeof captureId !== "string" ||
+                    !captureId
+                ) {
+
                     throw new ApiError(
                         409,
-                        "Missing PayPal order reference"
+                        "Missing PayPal payment references"
                     );
+
                 }
 
-                const payment =
-                    await prisma.payment.findUnique({
-                        where: {
-                            paypalOrderId
-                        }
-                    });
+                // ==================== LOCATE PAYMENT ====================
 
-                if (!payment) {
+                const [invoicePayment, standardPayment] =
+                    await Promise.all([
+
+                        prisma.invoicePayment.findUnique({
+
+                            where: {
+                                paypalOrderId
+                            },
+
+                            select: {
+                                id: true
+                            }
+
+                        }),
+
+                        prisma.payment.findUnique({
+
+                            where: {
+                                paypalOrderId
+                            }
+
+                        })
+
+                    ]);
+
+                if (
+                    invoicePayment &&
+                    standardPayment
+                ) {
+
+                    throw new ApiError(
+                        409,
+                        "Conflicting payment records"
+                    );
+
+                }
+
+                // ==================== ERP INVOICE PAYMENT ====================
+
+                if (invoicePayment) {
+
+                    await reconcileInvoicePayment(
+
+                        paypalOrderId,
+
+                        captureId
+
+                    );
+
+                // ==================== CONVENTIONAL PAYMENT ====================
+
+                } else if (standardPayment) {
+
+                    const paypalOrder =
+                        await getPayPalOrder(
+                            paypalOrderId
+                        );
+
+                    await confirmPayment(
+                        standardPayment,
+                        paypalOrder
+                    );
+
+                } else {
+
                     throw new ApiError(
                         503,
                         "Payment record unavailable"
                     );
+
                 }
 
-                const paypalOrder =
-                    await getPayPalOrder(paypalOrderId);
+            } else {
 
-                await confirmPayment(
-                    payment,
-                    paypalOrder
+                // Unsupported events remain unprocessed.
+                // Do not silently discard financial events.
+
+                console.warn(
+                    "[PAYPAL] Unsupported webhook event",
+                    {
+                        eventId: event.id,
+                        eventType: event.event_type
+                    }
                 );
+
+                await prisma.webhookEvent.updateMany({
+
+                    where: {
+
+                        eventId: event.id,
+
+                        processed: false
+
+                    },
+
+                    data: {
+                        error: "Event requires review"
+                    }
+
+                });
+
+                return res.sendStatus(200);
+
             }
 
-            await prisma.webhookEvent.update({
+            // ==================== MARK EVENT PROCESSED ====================
+
+            await prisma.webhookEvent.updateMany({
+
                 where: {
-                    eventId: event.id
+
+                    eventId: event.id,
+
+                    processed: false
+
                 },
+
                 data: {
+
                     processed: true,
+
                     processedAt: new Date(),
+
                     error: null
+
                 }
+
             });
 
-            res.sendStatus(200);
+            return res.sendStatus(200);
 
         } catch (error) {
 
-            await prisma.webhookEvent.update({
+            await prisma.webhookEvent.updateMany({
+
                 where: {
-                    eventId: event.id
+
+                    eventId: event.id,
+
+                    processed: false
+
                 },
+
                 data: {
+
                     error: "Webhook processing failed"
+
                 }
+
             });
 
             throw error;
+
         }
+
     }
 );

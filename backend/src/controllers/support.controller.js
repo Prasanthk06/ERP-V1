@@ -1,44 +1,74 @@
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { z } from "zod";
 
 import {
     sessionOverviewSelect
 } from "../services/dispatch.service.js";
 
+
 // ==================== SESSION ACCESS CONTROL ====================
 
 function sessionAccessWhere(user, sessionId) {
 
-    if (user.role === "ADMIN") {
+    if (!user || !user.active) {
 
-        return {
-            id: sessionId
-        };
-
-    }
-
-    if (user.role === "AGENT") {
-
-        return {
-            id: sessionId,
-            agentId: user.id
-        };
+        throw new ApiError(
+            401,
+            "Authentication required"
+        );
 
     }
 
-    if (user.role === "SUPER_TECHNICIAN") {
+    const parsedId = z.string()
+        .uuid()
+        .safeParse(sessionId);
 
-        return {
-            id: sessionId,
-            superTechnicianId: user.id
-        };
+    if (!parsedId.success) {
+
+        throw new ApiError(
+            400,
+            "Invalid support session ID"
+        );
 
     }
 
-    throw new ApiError(403, "Access denied");
+    const id = parsedId.data;
+
+    switch (user.role) {
+
+        case "ADMIN":
+
+            return {
+                id
+            };
+
+        case "AGENT":
+
+            return {
+                id,
+                agentId: user.id
+            };
+
+        case "SUPER_TECHNICIAN":
+
+            return {
+                id,
+                superTechnicianId: user.id
+            };
+
+        default:
+
+            throw new ApiError(
+                403,
+                "Access denied"
+            );
+
+    }
 
 }
+
 
 // ==================== ADMIN PENDING SUPPORT QUEUE ====================
 
@@ -172,6 +202,7 @@ export const getAssignedSessions = asyncHandler(
     }
 );
 
+
 // ==================== GET SESSION DETAILS ====================
 
 export const getSessionDetails = asyncHandler(
@@ -189,7 +220,49 @@ export const getSessionDetails = asyncHandler(
 
                     ...sessionOverviewSelect,
 
-                    invoices: true
+                    invoices: {
+
+                        select: {
+
+                            id: true,
+
+                            invoiceNumber: true,
+
+                            status: true,
+
+                            billingCountry: true,
+
+                            currency: true,
+
+                            subtotal: true,
+
+                            taxAmount: true,
+
+                            discount: true,
+
+                            totalAmount: true,
+
+                            paymentUrl: true,
+
+                            notes: true,
+
+                            dueDate: true,
+
+                            sentAt: true,
+
+                            paidAt: true,
+
+                            createdAt: true,
+
+                            updatedAt: true
+
+                        },
+
+                        orderBy: {
+                            createdAt: "desc"
+                        }
+
+                    }
 
                 }
 
@@ -204,28 +277,22 @@ export const getSessionDetails = asyncHandler(
 
         }
 
-        // Never expose private invoice token hashes.
-
-        const safeInvoices = session.invoices.map(
-            ({ publicTokenHash, ...invoice }) => invoice
+        res.set(
+            "Cache-Control",
+            "no-store"
         );
 
-        res.status(200).json({
+        return res.status(200).json({
 
             success: true,
 
-            data: {
-
-                ...session,
-
-                invoices: safeInvoices
-
-            }
+            data: session
 
         });
 
     }
 );
+
 
 // ==================== UPDATE DIAGNOSIS ====================
 
@@ -282,6 +349,57 @@ export const updateDiagnosis = asyncHandler(
     }
 );
 
+
+// ==================== SERIALIZABLE TRANSACTION RETRY ====================
+
+async function runSerializableTransaction(callback) {
+
+    const maxAttempts = 3;
+
+    for (
+        let attempt = 1;
+        attempt <= maxAttempts;
+        attempt++
+    ) {
+
+        try {
+
+            return await prisma.$transaction(
+                callback,
+                {
+                    isolationLevel: "Serializable"
+                }
+            );
+
+        } catch (error) {
+
+            if (error.code !== "P2034") {
+                throw error;
+            }
+
+            if (attempt === maxAttempts) {
+
+                throw new ApiError(
+                    409,
+                    "The support session is being modified. Please retry."
+                );
+
+            }
+
+            await new Promise(resolve => {
+                setTimeout(
+                    resolve,
+                    attempt * 100
+                );
+            });
+
+        }
+
+    }
+
+}
+
+
 // ==================== COMPLETE SUPPORT SESSION ====================
 
 export const closeSession = asyncHandler(
@@ -298,7 +416,7 @@ export const closeSession = asyncHandler(
 
         };
 
-        const session = await prisma.$transaction(
+        const session = await runSerializableTransaction(
 
             async (tx) => {
 
@@ -435,12 +553,6 @@ export const closeSession = asyncHandler(
                     select: sessionOverviewSelect
 
                 });
-
-            },
-
-            {
-
-                isolationLevel: "Serializable"
 
             }
 

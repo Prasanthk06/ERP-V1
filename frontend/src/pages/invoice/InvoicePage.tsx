@@ -1,4 +1,5 @@
 import React, {
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -181,6 +182,43 @@ export const InvoicePage: React.FC = () => {
 
   const [loading, setLoading] = useState(true);
 
+  // Use server time as the starting point, then a monotonic clock.
+  // Reloading the page cannot restart the original validity duration.
+  const deadlineRef = useRef<number | null>(null);
+  const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
+
+  const updateInvoice = useCallback((value: PublicInvoice) => {
+    const expiresAt = Date.parse(value.expiresAt ?? value.publicTokenExpiresAt ?? '');
+    const serverTime = Date.parse(value.serverTime ?? '');
+    const remainingMs = Number.isFinite(expiresAt) && Number.isFinite(serverTime)
+      ? Math.max(0, expiresAt - serverTime)
+      : 0;
+
+    // Missing/invalid expiry information fails closed for payment.
+    deadlineRef.current = performance.now() + remainingMs;
+    setRemainingSeconds(Math.ceil(remainingMs / 1000));
+    setInvoice(value);
+  }, []);
+
+  function deadlinePassed() {
+    return deadlineRef.current === null || performance.now() >= deadlineRef.current;
+  }
+
+  useEffect(() => {
+    if (!invoice || !['SENT', 'PROCESSING'].includes(invoice.status)) return;
+    const tick = () => {
+      const deadline = deadlineRef.current;
+      setRemainingSeconds(deadline === null ? 0 : Math.max(0, Math.ceil((deadline - performance.now()) / 1000)));
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
+    document.addEventListener('visibilitychange', tick);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', tick);
+    };
+  }, [invoice]);
+
   const [error, setError] =
     useState<string | null>(null);
 
@@ -211,6 +249,8 @@ export const InvoicePage: React.FC = () => {
 
     setLoading(true);
     setInvoice(null);
+    deadlineRef.current = null;
+    setRemainingSeconds(null);
     setError(null);
     setPaymentError(null);
     setPaymentState('idle');
@@ -228,7 +268,7 @@ export const InvoicePage: React.FC = () => {
 
         if (cancelled) return;
 
-        setInvoice(result);
+        updateInvoice(result);
 
         if (result.status === 'PAID') {
           setPaymentState('completed');
@@ -258,7 +298,8 @@ export const InvoicePage: React.FC = () => {
             cardPaymentResult === 'returned'
           ) &&
           result.status === 'PROCESSING' &&
-          result.paymentAvailable
+          result.paymentAvailable &&
+          !deadlinePassed()
         ) {
           setPaymentState('verifying');
           setPaymentBusy(true);
@@ -298,7 +339,7 @@ export const InvoicePage: React.FC = () => {
 
             if (cancelled) return;
 
-            setInvoice(refreshed);
+            updateInvoice(refreshed);
 
             if (refreshed.status === 'PAID') {
               setPaymentState('completed');
@@ -324,7 +365,7 @@ export const InvoicePage: React.FC = () => {
                 await invoiceService.getPublic(token);
 
               if (!cancelled) {
-                setInvoice(refreshed);
+                updateInvoice(refreshed);
 
                 if (refreshed.status === 'PAID') {
                   setPaymentState('completed');
@@ -346,7 +387,7 @@ export const InvoicePage: React.FC = () => {
       } catch {
         if (!cancelled) {
           setError(
-            'This invoice is unavailable or the link is invalid.'
+            'This invoice is unavailable, invalid or expired. Contact support if you need a new link.'
           );
         }
       } finally {
@@ -361,7 +402,7 @@ export const InvoicePage: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [token]);
+  }, [token, updateInvoice]);
 
   // ==================== START OR RESUME PAYPAL ====================
 
@@ -371,6 +412,7 @@ export const InvoicePage: React.FC = () => {
       !invoice ||
       busyRef.current ||
       !invoice.paymentAvailable ||
+      deadlinePassed() ||
       !['SENT', 'PROCESSING'].includes(invoice.status)
     ) {
       return;
@@ -386,6 +428,12 @@ export const InvoicePage: React.FC = () => {
       const checkout =
         await invoiceService.createPayPalCheckout(token);
 
+      if (deadlinePassed()) {
+        setPaymentState('idle');
+        setPaymentError('Payment link expired. Contact support for a new link.');
+        return;
+      }
+
       // Reconcile an already approved order.
 
       if (checkout.requiresCapture) {
@@ -397,7 +445,7 @@ export const InvoicePage: React.FC = () => {
         const refreshed =
           await invoiceService.getPublic(token);
 
-        setInvoice(refreshed);
+        updateInvoice(refreshed);
 
         if (refreshed.status === 'PAID') {
           setPaymentState('completed');
@@ -446,7 +494,7 @@ export const InvoicePage: React.FC = () => {
         const refreshed =
           await invoiceService.getPublic(token);
 
-        setInvoice(refreshed);
+        updateInvoice(refreshed);
 
         if (refreshed.status === 'PAID') {
           setPaymentState('completed');
@@ -469,6 +517,7 @@ export const InvoicePage: React.FC = () => {
       !invoice ||
       invoice.status !== 'PROCESSING' ||
       !invoice.paymentAvailable ||
+      deadlinePassed() ||
       busyRef.current
     ) {
       return;
@@ -487,7 +536,7 @@ export const InvoicePage: React.FC = () => {
       const refreshed =
         await invoiceService.getPublic(token);
 
-      setInvoice(refreshed);
+      updateInvoice(refreshed);
 
       if (refreshed.status === 'PAID') {
         setPaymentState('completed');
@@ -510,7 +559,7 @@ export const InvoicePage: React.FC = () => {
         const refreshed =
           await invoiceService.getPublic(token);
 
-        setInvoice(refreshed);
+        updateInvoice(refreshed);
 
         if (refreshed.status === 'PAID') {
           setPaymentState('completed');
@@ -539,6 +588,7 @@ export const InvoicePage: React.FC = () => {
       !invoice ||
       busyRef.current ||
       !invoice.paymentAvailable ||
+      deadlinePassed() ||
       !['SENT', 'PROCESSING'].includes(invoice.status)
     ) {
 
@@ -561,7 +611,7 @@ export const InvoicePage: React.FC = () => {
       const refreshed =
         await invoiceService.getPublic(token);
 
-      setInvoice(refreshed);
+      updateInvoice(refreshed);
 
       if (refreshed.status === 'PAID') {
 
@@ -602,7 +652,7 @@ export const InvoicePage: React.FC = () => {
         const refreshed =
           await invoiceService.getPublic(token);
 
-        setInvoice(refreshed);
+        updateInvoice(refreshed);
 
         if (refreshed.status === 'PAID') {
 
@@ -698,9 +748,20 @@ export const InvoicePage: React.FC = () => {
 
   const isPaid = invoice.status === 'PAID';
 
-  const canPay =
-    invoice.paymentAvailable &&
-    ['SENT', 'PROCESSING'].includes(invoice.status);
+  const awaitingPayment = ['SENT', 'PROCESSING'].includes(invoice.status);
+  const paymentExpired = awaitingPayment && remainingSeconds === 0;
+  const canPay = invoice.paymentAvailable && awaitingPayment &&
+    remainingSeconds !== null && remainingSeconds > 0;
+
+  const customer = invoice.customer ?? invoice.supportSession?.customer;
+  const customerName = customer?.name ?? 'Customer';
+  const customerNumber = customer?.customerNumber ?? 'Not recorded';
+  const category = invoice.supportSession?.category ??
+    (invoice.source === 'DIRECT_CALL' ? 'Direct telephone support' : 'Not recorded');
+  const diagnosis = invoice.serviceDiagnosis ?? invoice.supportSession?.diagnosis ?? 'Not recorded';
+  const seconds = remainingSeconds ?? 0;
+  const countdown = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
+    .map(part => String(part).padStart(2, '0')).join(':');
 
   const billingCountry =
     invoice.billingCountry === 'US'
@@ -709,10 +770,15 @@ export const InvoicePage: React.FC = () => {
         ? 'Canada'
         : 'Not recorded';
 
-  const statusMeta = getStatusMeta(
-    invoice.status,
-    canPay
-  );
+  const statusMeta = paymentExpired ? {
+    stage: 2 as const,
+    terminalLabel: 'Paid',
+    pillLabel: 'Payment Link Expired',
+    pillClass: 'border-red-200 bg-red-50 text-red-700',
+    summary: invoice.status === 'PROCESSING'
+      ? 'The payment deadline has passed. If you already attempted payment, contact support to confirm its status before paying again.'
+      : 'The payment deadline has passed. Contact support for a new payment link.',
+  } : getStatusMeta(invoice.status, canPay);
 
   const issuedDate =
     new Date(invoice.createdAt).toLocaleDateString(
@@ -975,16 +1041,16 @@ export const InvoicePage: React.FC = () => {
                 </p>
 
                 <h2 className="mt-1 font-display text-sm font-bold text-navy-900">
-                  {invoice.supportSession.customer.name}
+                  {customerName}
                 </h2>
 
                 <p className="mt-0.5 text-slate-600">
                   Customer ID:{' '}
-                  {invoice.supportSession.customer.customerNumber}
+                  {customerNumber}
                 </p>
 
                 <p className="mt-0.5 text-slate-600">
-                  Category: {invoice.supportSession.category}
+                  Category: {category}
                 </p>
 
                 <p className="mt-0.5 text-slate-600">
@@ -1043,7 +1109,7 @@ export const InvoicePage: React.FC = () => {
               </p>
 
               <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 sm:text-sm">
-                {invoice.supportSession.diagnosis}
+                {diagnosis}
               </p>
 
             </section>
@@ -1211,7 +1277,7 @@ export const InvoicePage: React.FC = () => {
                   <p>
                     <strong>Customer Number:</strong>{' '}
                     <span className="font-mono">
-                      {invoice.supportSession.customer.customerNumber}
+                      {customerNumber}
                     </span>
                   </p>
 
@@ -1239,7 +1305,7 @@ export const InvoicePage: React.FC = () => {
 
                   <p>
                     <strong>Support Discipline:</strong>{' '}
-                    {invoice.supportSession.category}
+                    {category}
                   </p>
 
                 </div>
@@ -1333,7 +1399,7 @@ export const InvoicePage: React.FC = () => {
                 </dt>
 
                 <dd className="mt-0.5 font-semibold text-[#1D4ED8]">
-                  {invoice.supportSession.customer.name}
+                  {customerName}
                 </dd>
 
               </div>
@@ -1413,6 +1479,27 @@ export const InvoicePage: React.FC = () => {
               {statusMeta.summary}
             </p>
 
+            {awaitingPayment && (
+              <div className={cn(
+                'mt-4 rounded-sm border p-3 text-center',
+                paymentExpired ? 'border-red-200 bg-red-50 text-red-700' : 'border-amber-200 bg-amber-50 text-amber-900'
+              )}>
+                <p className="flex items-center justify-center gap-2 text-xs font-semibold">
+                  <Clock className="h-4 w-4" />
+                  {paymentExpired ? 'Payment link expired' : 'Payment link expires in'}
+                </p>
+                <p className="mt-1 text-2xl font-bold tabular-nums" aria-label="Remaining hours, minutes and seconds">
+                  {countdown}
+                </p>
+                <p className="text-[10px]">Hours : Minutes : Seconds</p>
+                {invoice.expiresAt && (
+                  <p className="mt-1 text-[11px]">
+                    Deadline: {new Date(invoice.expiresAt).toLocaleString()}
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="mt-5 space-y-3 border-t border-slate-200 pt-4">
 
               {/* PAYMENT COMPLETED */}
@@ -1444,7 +1531,7 @@ export const InvoicePage: React.FC = () => {
 
                   {/* CANCELLED CHECKOUT */}
 
-                  {paymentState === 'cancelled' && (
+                  {!paymentExpired && paymentState === 'cancelled' && (
                     <div className="border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                       Checkout was cancelled. You can resume
                       the existing payment when you are ready.
@@ -1453,7 +1540,7 @@ export const InvoicePage: React.FC = () => {
 
                   {/* PENDING PAYMENT */}
 
-                  {paymentState === 'pending' && (
+                  {!paymentExpired && paymentState === 'pending' && (
                     <div className="border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
                       Payment has not been confirmed yet.
                       Resume checkout or verify the existing
@@ -1608,7 +1695,7 @@ export const InvoicePage: React.FC = () => {
 
                       <CreditCard className="h-4 w-4" />
 
-                      Online Payment Unavailable
+                      {paymentExpired ? 'Payment Link Expired' : 'Online Payment Unavailable'}
 
                     </button>
 

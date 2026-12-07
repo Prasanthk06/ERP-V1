@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, Search } from 'lucide-react';
+import { Eye, Search, Receipt } from 'lucide-react';
+import { InvoiceBuilder } from '@/components/invoice/InvoiceBuilder';
+import { invoiceService } from '@/services/invoice.service';
 import { adminService } from '@/services/admin.service';
 import { TableSkeleton } from '@/components/common/SkeletonLoader';
 import { EmptyState, ErrorState } from '@/components/common/StateFeedback';
@@ -19,6 +21,15 @@ export const AdminCustomersPage: React.FC = () => {
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [page, setPage] = useState(1);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerRecord | null>(null);
+  const [builderOpen, setBuilderOpen] = useState(false);
+  const [draftInvoiceId, setDraftInvoiceId] = useState<string | undefined>();
+  const invoiceHistory = useQuery({
+    queryKey: ['customer-invoices', selectedCustomer?.id],
+    queryFn: () => invoiceService.getCustomerInvoices(selectedCustomer!.id),
+    enabled: Boolean(selectedCustomer),
+  });
+  const customerNumber = selectedCustomer && 'customerNumber' in selectedCustomer &&
+    typeof selectedCustomer.customerNumber === 'number' ? selectedCustomer.customerNumber : null;
 
   const { data, isLoading, isError, error, refetch } = useQuery({
     queryKey: ['admin-customers', search, statusFilter, page],
@@ -159,7 +170,7 @@ export const AdminCustomersPage: React.FC = () => {
                         type="button"
                         size="sm"
                         variant="outline"
-                        onClick={() => setSelectedCustomer(customer)}
+                        onClick={() => { setBuilderOpen(false); setDraftInvoiceId(undefined); setSelectedCustomer(customer); }}
                       >
                         <Eye className="h-3.5 w-3.5" />
                         Inspect
@@ -176,7 +187,7 @@ export const AdminCustomersPage: React.FC = () => {
 
       <Modal
         open={Boolean(selectedCustomer)}
-        onClose={() => setSelectedCustomer(null)}
+        onClose={() => { setBuilderOpen(false); setDraftInvoiceId(undefined); setSelectedCustomer(null); }}
         variant="drawer"
         title={selectedCustomer?.fullName ?? ''}
         description={selectedCustomer?.companyName}
@@ -203,6 +214,52 @@ export const AdminCustomersPage: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            <section className="space-y-3 border border-slate-200 bg-white p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-bold text-navy-900">Customer Invoices</h3>
+                {!builderOpen && (
+                  <Button type="button" size="sm" onClick={() => { setDraftInvoiceId(undefined); setBuilderOpen(true); }}>
+                    <Receipt className="h-4 w-4" /> Generate Invoice
+                  </Button>
+                )}
+              </div>
+              {builderOpen && (
+                <InvoiceBuilder
+                  key={`${selectedCustomer.id}:${draftInvoiceId ?? 'new'}`}
+                  customerId={selectedCustomer.id}
+                  customerNumber={customerNumber}
+                  customerName={selectedCustomer.fullName}
+                  draftInvoiceId={draftInvoiceId}
+                  onInvoiceChanged={() => { void invoiceHistory.refetch(); }}
+                />
+              )}
+              {invoiceHistory.isLoading ? (
+                <p className="text-xs text-slate-500">Loading invoices...</p>
+              ) : invoiceHistory.isError ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-red-700">Unable to load invoice history.</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => { void invoiceHistory.refetch(); }}>Retry</Button>
+                </div>
+              ) : (invoiceHistory.data ?? []).length === 0 ? (
+                <p className="text-xs text-slate-500">No invoices recorded yet.</p>
+              ) : (
+                <div className="divide-y divide-slate-100 border border-slate-200">
+                  {(invoiceHistory.data ?? []).map(inv => (
+                    <div key={inv.id} className="space-y-1 p-3 text-xs">
+                      <p className="break-all font-semibold text-navy-900">{inv.invoiceNumber}</p>
+                      <p>{inv.currency} {Number(inv.totalAmount).toFixed(2)} · {inv.paymentExpired ? 'Payment link expired' : inv.status}</p>
+                      <p className="text-slate-500">{inv.source === 'DIRECT_CALL' ? 'Direct call' : 'Support session'}</p>
+                      {inv.publicTokenExpiresAt && <p className="text-slate-500">Deadline: {new Date(inv.publicTokenExpiresAt).toLocaleString()}</p>}
+                      {!builderOpen && inv.source === 'DIRECT_CALL' && inv.status === 'DRAFT' && (
+                        <Button type="button" variant="outline" size="sm" onClick={() => { setDraftInvoiceId(inv.id); setBuilderOpen(true); }}>Open draft</Button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              {builderOpen && <p className="text-xs text-slate-500">Copy the published link before closing this customer drawer. Unpublished drafts can be reopened from invoice history.</p>}
+            </section>
 
             <div>
               <h3 className="font-display text-sm font-bold text-navy-900">

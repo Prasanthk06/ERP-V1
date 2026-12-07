@@ -1,30 +1,52 @@
+
 import crypto from "node:crypto";
 import jwt from "jsonwebtoken";
+import { z } from "zod";
+
 import prisma from "../config/prisma.js";
+
+// ==================== CREDENTIAL VALIDATION ====================
+
+const socketCredentialsSchema = z.object({
+
+    token: z.string()
+        .min(1)
+        .max(4096),
+
+    role: z.enum([
+        "CUSTOMER",
+        "AGENT",
+        "SUPER_TECHNICIAN"
+    ]),
+
+    sessionId: z.string().uuid()
+
+}).strict();
+
+// ==================== SOCKET AUTHENTICATION ====================
 
 export const socketAuth = async (socket, next) => {
 
     try {
 
-        const {
-            token,
-            role,
-            sessionId
-        } = socket.handshake.auth;
+        const parsed =
+            socketCredentialsSchema.safeParse(
+                socket.handshake.auth
+            );
 
-        // ==================== VALIDATE CREDENTIALS ====================
-
-        if (
-            typeof token !== "string" ||
-            typeof sessionId !== "string" ||
-            token.length > 4096
-        ) {
+        if (!parsed.success) {
 
             return next(
                 new Error("Invalid credentials")
             );
 
         }
+
+        const {
+            token,
+            role,
+            sessionId
+        } = parsed.data;
 
         // ==================== CUSTOMER AUTHENTICATION ====================
 
@@ -67,6 +89,18 @@ export const socketAuth = async (socket, next) => {
                             role: "AGENT"
                         }
 
+                    },
+
+                    select: {
+
+                        id: true,
+
+                        customerId: true,
+
+                        mode: true,
+
+                        guestTokenExpiresAt: true
+
                     }
 
                 });
@@ -75,7 +109,7 @@ export const socketAuth = async (socket, next) => {
 
                 return next(
                     new Error(
-                        "Support session is unavailable or awaiting administrator assignment"
+                        "Support session unavailable or awaiting assignment"
                     )
                 );
 
@@ -87,6 +121,10 @@ export const socketAuth = async (socket, next) => {
 
             socket.data.userId = session.customerId;
 
+            socket.data.mode = session.mode;
+
+            socket.data.guestTokenHash = tokenHash;
+
             socket.data.expiresAt =
                 session.guestTokenExpiresAt.getTime();
 
@@ -96,131 +134,174 @@ export const socketAuth = async (socket, next) => {
 
         // ==================== STAFF AUTHENTICATION ====================
 
-        if (
-            role === "AGENT" ||
-            role === "SUPER_TECHNICIAN"
-        ) {
+        if (!process.env.JWT_SECRET) {
 
-            const decoded = jwt.verify(
-
-                token,
-
-                process.env.JWT_SECRET,
-
-                {
-                    algorithms: ["HS256"]
-                }
-
+            return next(
+                new Error("Authentication unavailable")
             );
 
-            if (
-                typeof decoded !== "object" ||
-                typeof decoded.sub !== "string" ||
-                typeof decoded.exp !== "number"
-            ) {
+        }
 
-                return next(
-                    new Error("Invalid staff token")
-                );
+        const decoded = jwt.verify(
+
+            token,
+
+            process.env.JWT_SECRET,
+
+            {
+                algorithms: ["HS256"]
+            }
+
+        );
+
+        if (
+
+            typeof decoded !== "object" ||
+
+            decoded === null ||
+
+            typeof decoded.sub !== "string" ||
+
+            !z.string().uuid().safeParse(decoded.sub).success ||
+
+            typeof decoded.exp !== "number" ||
+
+            !Number.isFinite(decoded.exp) ||
+
+            decoded.exp * 1000 <= Date.now()
+
+        ) {
+
+            return next(
+                new Error("Invalid staff token")
+            );
+
+        }
+
+        // ==================== VERIFY STAFF ACCOUNT ====================
+
+        const user = await prisma.user.findUnique({
+
+            where: {
+                id: decoded.sub
+            },
+
+            select: {
+
+                id: true,
+
+                name: true,
+
+                role: true,
+
+                active: true
 
             }
 
-            const user = await prisma.user.findUnique({
+        });
+
+        if (
+
+            !user ||
+
+            !user.active ||
+
+            user.role !== role
+
+        ) {
+
+            return next(
+                new Error(
+                    "Unauthorized support personnel"
+                )
+            );
+
+        }
+
+        // ==================== VERIFY SESSION ASSIGNMENT ====================
+
+        const assignmentFilter =
+            user.role === "AGENT"
+
+                ? {
+                    agentId: user.id
+                }
+
+                : {
+                    superTechnicianId: user.id
+                };
+
+        const session =
+            await prisma.supportSession.findFirst({
 
                 where: {
-                    id: decoded.sub
+
+                    id: sessionId,
+
+                    status: "ACTIVE",
+
+                    ...assignmentFilter,
+
+                    guestTokenExpiresAt: {
+                        gt: new Date()
+                    },
+
+                    agent: {
+
+                        active: true,
+
+                        role: "AGENT"
+
+                    }
+
                 },
 
                 select: {
 
                     id: true,
 
-                    name: true,
+                    mode: true,
 
-                    role: true,
-
-                    active: true
+                    guestTokenExpiresAt: true
 
                 }
 
             });
 
-            if (
-                !user ||
-                !user.active ||
-                user.role !== role
-            ) {
+        if (!session) {
 
-                return next(
-                    new Error(
-                        "Unauthorized support personnel"
-                    )
-                );
-
-            }
-
-            // ==================== VERIFY ADMIN ASSIGNMENT ====================
-
-            const assignmentFilter =
-                role === "AGENT"
-
-                    ? {
-                        agentId: user.id
-                    }
-
-                    : {
-                        superTechnicianId: user.id
-                    };
-
-            const session =
-                await prisma.supportSession.findFirst({
-
-                    where: {
-
-                        id: sessionId,
-
-                        status: "ACTIVE",
-
-                        ...assignmentFilter
-
-                    },
-
-                    select: {
-                        id: true
-                    }
-
-                });
-
-            if (!session) {
-
-                return next(
-                    new Error(
-                        "Support session has not been assigned to you"
-                    )
-                );
-
-            }
-
-            // ==================== SOCKET IDENTITY ====================
-
-            socket.data.role = user.role;
-
-            socket.data.sessionId = session.id;
-
-            socket.data.userId = user.id;
-
-            socket.data.name = user.name;
-
-            socket.data.expiresAt =
-                decoded.exp * 1000;
-
-            return next();
+            return next(
+                new Error(
+                    "Support session unavailable or access denied"
+                )
+            );
 
         }
 
-        return next(
-            new Error("Invalid role")
+        // ==================== VERIFIED SOCKET IDENTITY ====================
+
+        socket.data.role = user.role;
+
+        socket.data.sessionId = session.id;
+
+        socket.data.userId = user.id;
+
+        socket.data.name = user.name;
+
+        socket.data.mode = session.mode;
+
+        // Connection must not outlive either the staff
+        // authentication token or the guest session.
+
+        socket.data.expiresAt = Math.min(
+
+            decoded.exp * 1000,
+
+            session.guestTokenExpiresAt.getTime()
+
         );
+
+        return next();
 
     } catch {
 

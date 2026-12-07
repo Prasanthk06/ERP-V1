@@ -8,86 +8,267 @@ export type BillingCountry = 'US' | 'CA';
 
 export type BillingCurrency = 'USD' | 'CAD';
 
+export type InvoiceSource =
+  | 'SUPPORT_SESSION'
+  | 'DIRECT_CALL';
+
 export interface InvoiceItemInput {
   description: string;
   quantity: number;
   unitPrice: string;
 }
 
-export interface CreateInvoiceInput {
-  supportSessionId: string;
+// ==================== COMMON INVOICE INPUT ====================
+
+export interface CommonInvoiceInput {
   billingCountry: BillingCountry;
   currency: BillingCurrency;
   items: InvoiceItemInput[];
   taxAmount: string;
   discount: string;
   notes?: string;
+  paymentValidityMinutes?: number;
 }
+
+// ==================== SESSION INVOICE ====================
+
+export interface CreateInvoiceInput
+  extends CommonInvoiceInput {
+
+  supportSessionId: string;
+
+}
+
+// ==================== STANDALONE INVOICE ====================
+
+export interface CreateStandaloneInvoiceInput
+  extends CommonInvoiceInput {
+
+  customerId: string;
+
+  serviceDiagnosis: string;
+
+}
+
+// ==================== CUSTOMER ====================
+
+export interface InvoiceCustomer {
+
+  id?: string;
+
+  customerNumber: number | null;
+
+  name: string | null;
+
+  email?: string | null;
+
+  phone?: string | null;
+
+}
+
+// ==================== INVOICE ====================
 
 export interface Invoice {
+
   id: string;
+
   invoiceNumber: string;
+
   status: string;
+
+  source?: InvoiceSource;
+
+  customerId?: string | null;
+
+  supportSessionId?: string | null;
+
+  createdById?: string | null;
+
   billingCountry: BillingCountry | null;
+
   currency: string;
+
   subtotal: string;
+
   taxAmount: string;
+
   discount: string;
+
   totalAmount: string;
+
   paymentUrl: string | null;
+
   notes?: string | null;
+
+  serviceDiagnosis?: string | null;
+
   createdAt: string;
+
+  sentAt?: string | null;
+
   paidAt?: string | null;
+
   dueDate?: string | null;
 
+  paymentValidityMinutes?: number;
+
+  publicTokenExpiresAt?: string | null;
+
+  publicTokenRevokedAt?: string | null;
+
+  paymentAvailable?: boolean;
+
+  paymentExpired?: boolean;
+
+  customer?: InvoiceCustomer | null;
+
   items: {
+
     description: string;
+
     quantity: number;
+
     unitPrice: string;
+
     amount: string;
+
   }[];
+
 }
 
+// ==================== PUBLISHED INVOICE ====================
+
 export interface PublishedInvoice {
+
   invoiceId: string;
+
   invoiceNumber: string;
+
   invoiceUrl: string;
+
   publicToken: string;
+
   totalAmount: string;
+
   billingCountry: BillingCountry | null;
+
   currency: string;
+
+  source?: InvoiceSource;
+
   paymentUrl: string | null;
+
   paymentAvailable: boolean;
+
+  paymentValidityMinutes?: number;
+
+  expiresAt?: string;
+
+  publicTokenExpiresAt?: string;
+
+  serverTime?: string;
+
+  emailStatus?: string;
+
+  emailRecipient?: string | null;
+
   status: string;
+
 }
+
+// ==================== PUBLIC INVOICE ====================
 
 export interface PublicInvoice
   extends Omit<Invoice, 'id'> {
 
   paymentAvailable: boolean;
 
-  supportSession: {
-    category: string;
-    diagnosis: string;
+  expiresAt?: string | null;
 
-    customer: {
-      customerNumber: number;
-      name: string;
-    };
-  };
+  serverTime?: string;
+
+  remainingSeconds?: number;
+
+  supportSession: {
+
+    category: string | null;
+
+    diagnosis: string | null;
+
+    customer: InvoiceCustomer;
+
+  } | null;
+
+}
+
+// ==================== CUSTOMER INVOICE HISTORY ====================
+
+export interface CustomerInvoiceSummary {
+
+  id: string;
+
+  invoiceNumber: string;
+
+  source: InvoiceSource;
+
+  status: string;
+
+  currency: string;
+
+  billingCountry: BillingCountry | null;
+
+  totalAmount: string;
+
+  paymentValidityMinutes: number;
+
+  publicTokenExpiresAt: string | null;
+
+  publicTokenRevokedAt: string | null;
+
+  paymentAvailable: boolean;
+
+  paymentExpired: boolean;
+
+  createdAt: string;
+
+  sentAt: string | null;
+
+  paidAt: string | null;
+
 }
 
 // ==================== PAYPAL TYPES ====================
 
 export interface PayPalCheckout {
+
   paypalOrderId: string;
+
   approvalUrl: string | null;
+
   requiresCapture: boolean;
+
 }
 
 export interface PayPalCaptureResult {
+
   invoiceStatus: string;
+
   paymentStatus: string;
+
+  emailStatus?: string;
+
+}
+
+export interface PayPalCardClientToken {
+
+  clientToken: string;
+
+  expiresIn: number;
+
+  currency: BillingCurrency;
+
+  billingCountry: BillingCountry;
+
 }
 
 // ==================== API SERVICE ====================
@@ -121,6 +302,8 @@ export const invoiceService = {
 
   },
 
+  // ==================== CREATE SESSION INVOICE ====================
+
   async create(
     payload: CreateInvoiceInput
   ): Promise<Invoice> {
@@ -133,6 +316,38 @@ export const invoiceService = {
 
   },
 
+  // ==================== CREATE STANDALONE INVOICE ====================
+
+  async createStandalone(
+    payload: CreateStandaloneInvoiceInput
+  ): Promise<Invoice> {
+
+    const { data } = await apiClient.post<
+      ApiResponse<Invoice>
+    >('/invoices/standalone', payload);
+
+    return data.data;
+
+  },
+
+  // ==================== CUSTOMER INVOICE HISTORY ====================
+
+  async getCustomerInvoices(
+    customerId: string
+  ): Promise<CustomerInvoiceSummary[]> {
+
+    const { data } = await apiClient.get<
+      ApiResponse<CustomerInvoiceSummary[]>
+    >(
+      `/invoices/customer/${encodeURIComponent(customerId)}`
+    );
+
+    return data.data;
+
+  },
+
+  // ==================== GET INVOICE ====================
+
   async getById(id: string): Promise<Invoice> {
 
     const { data } = await apiClient.get<
@@ -142,6 +357,8 @@ export const invoiceService = {
     return data.data;
 
   },
+
+  // ==================== PUBLISH INVOICE ====================
 
   async publish(
     id: string
@@ -155,19 +372,23 @@ export const invoiceService = {
 
   },
 
+  // ==================== PUBLIC INVOICE ====================
+
   async getPublic(
     token: string
   ): Promise<PublicInvoice> {
 
     const { data } = await apiClient.get<
       ApiResponse<PublicInvoice>
-    >(`/invoices/public/${encodeURIComponent(token)}`);
+    >(
+      `/invoices/public/${encodeURIComponent(token)}`
+    );
 
     return data.data;
 
   },
 
-  // ==================== CREATE PAYPAL CHECKOUT ====================
+  // ==================== PAYPAL CHECKOUT ====================
 
   async createPayPalCheckout(
     token: string
@@ -184,8 +405,6 @@ export const invoiceService = {
 
   },
 
-  // ==================== CAPTURE PAYPAL PAYMENT ====================
-
   async capturePayPalPayment(
     token: string
   ): Promise<PayPalCaptureResult> {
@@ -200,7 +419,6 @@ export const invoiceService = {
     return data.data;
 
   },
-
 
   // ==================== CARD CLIENT TOKEN ====================
 
@@ -219,7 +437,7 @@ export const invoiceService = {
 
   },
 
-  // ==================== CREATE CARD CHECKOUT ====================
+  // ==================== CARD CHECKOUT ====================
 
   async createCardCheckout(
     token: string
@@ -236,8 +454,6 @@ export const invoiceService = {
 
   },
 
-  // ==================== CAPTURE CARD PAYMENT ====================
-
   async captureCardPayment(
     token: string
   ): Promise<PayPalCaptureResult> {
@@ -253,12 +469,4 @@ export const invoiceService = {
 
   },
 
-
 };
-
-export interface PayPalCardClientToken {
-  clientToken: string;
-  expiresIn: number;
-  currency: BillingCurrency;
-  billingCountry: BillingCountry;
-}

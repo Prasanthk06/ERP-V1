@@ -1,12 +1,19 @@
 
 import express from "express";
 import rateLimit from "express-rate-limit";
+import { z } from "zod";
+
+import ApiError from "../utils/ApiError.js";
 
 import {
 
     createInvoice,
 
+    createStandaloneInvoice,
+
     getInvoiceById,
+
+    getCustomerInvoices,
 
     publishInvoice,
 
@@ -40,13 +47,106 @@ import validate from "../middleware/validate.middleware.js";
 
 import {
 
-    createInvoiceSchema
+    createInvoiceSchema,
+
+    createStandaloneInvoiceSchema
 
 } from "../validators/invoice.validator.js";
 
 const router = express.Router();
 
-// ==================== PAYMENT RATE LIMIT ====================
+// ==================== SECURITY HEADERS ====================
+
+router.use((req, res, next) => {
+
+    res.set("Cache-Control", "no-store");
+
+    res.set("Referrer-Policy", "no-referrer");
+
+    return next();
+
+});
+
+// ==================== TOKEN VALIDATION ====================
+
+function validateInvoiceToken(req, res, next) {
+
+    const { token } = req.params;
+
+    if (
+
+        typeof token !== "string" ||
+
+        !/^[a-f0-9]{64}$/.test(token)
+
+    ) {
+
+        return next(
+
+            new ApiError(
+                404,
+                "Invoice not found"
+            )
+
+        );
+
+    }
+
+    return next();
+
+}
+
+// ==================== UUID VALIDATION ====================
+
+function validateUuid(parameter) {
+
+    return (req, res, next) => {
+
+        const result = z.string()
+            .uuid()
+            .safeParse(req.params[parameter]);
+
+        if (!result.success) {
+
+            return next(
+
+                new ApiError(
+                    400,
+                    `Invalid ${parameter}`
+                )
+
+            );
+
+        }
+
+        return next();
+
+    };
+
+}
+
+// ==================== RATE LIMITING ====================
+
+const publicInvoiceLimiter = rateLimit({
+
+    windowMs: 60 * 1000,
+
+    limit: 60,
+
+    standardHeaders: true,
+
+    legacyHeaders: false,
+
+    message: {
+
+        success: false,
+
+        message:
+            "Too many invoice requests"
+
+    }
+
+});
 
 const paymentLimiter = rateLimit({
 
@@ -69,23 +169,50 @@ const paymentLimiter = rateLimit({
 
 });
 
-// ==================== CUSTOMER PUBLIC INVOICE ====================
+const invoiceCreationLimiter = rateLimit({
+
+    windowMs: 60 * 1000,
+
+    limit: 30,
+
+    standardHeaders: true,
+
+    legacyHeaders: false,
+
+    message: {
+
+        success: false,
+
+        message:
+            "Too many invoice creation requests"
+
+    }
+
+});
+
+// ==================== PUBLIC INVOICE ====================
 
 router.get(
 
     "/public/:token",
 
+    publicInvoiceLimiter,
+
+    validateInvoiceToken,
+
     getPublicInvoice
 
 );
 
-// ==================== PAYPAL WALLET CHECKOUT ====================
+// ==================== PAYPAL WALLET ====================
 
 router.post(
 
     "/public/:token/paypal/create",
 
     paymentLimiter,
+
+    validateInvoiceToken,
 
     createInvoicePayment
 
@@ -96,6 +223,8 @@ router.post(
     "/public/:token/paypal/capture",
 
     paymentLimiter,
+
+    validateInvoiceToken,
 
     captureInvoicePayment
 
@@ -109,6 +238,8 @@ router.post(
 
     paymentLimiter,
 
+    validateInvoiceToken,
+
     getInvoiceCardClientToken
 
 );
@@ -118,6 +249,8 @@ router.post(
     "/public/:token/card/create",
 
     paymentLimiter,
+
+    validateInvoiceToken,
 
     createInvoiceCardPayment
 
@@ -129,29 +262,37 @@ router.post(
 
     paymentLimiter,
 
+    validateInvoiceToken,
+
     captureInvoiceCardPayment
 
 );
 
-// ==================== EMPLOYEE AUTHENTICATION ====================
+// ==================== STAFF AUTHENTICATION ====================
 
 router.use(
 
     authenticate,
 
     authorize(
+
+        "ADMIN",
+
         "AGENT",
-        "SUPER_TECHNICIAN",
-        "ADMIN"
+
+        "SUPER_TECHNICIAN"
+
     )
 
 );
 
-// ==================== CREATE INVOICE ====================
+// ==================== SESSION INVOICE ====================
 
 router.post(
 
     "/",
+
+    invoiceCreationLimiter,
 
     validate(createInvoiceSchema),
 
@@ -159,11 +300,39 @@ router.post(
 
 );
 
-// ==================== GET INVOICE DETAILS ====================
+// ==================== STANDALONE INVOICE ====================
+
+router.post(
+
+    "/standalone",
+
+    invoiceCreationLimiter,
+
+    validate(createStandaloneInvoiceSchema),
+
+    createStandaloneInvoice
+
+);
+
+// ==================== CUSTOMER INVOICE HISTORY ====================
+
+router.get(
+
+    "/customer/:customerId",
+
+    validateUuid("customerId"),
+
+    getCustomerInvoices
+
+);
+
+// ==================== GET INVOICE ====================
 
 router.get(
 
     "/:id",
+
+    validateUuid("id"),
 
     getInvoiceById
 
@@ -174,6 +343,8 @@ router.get(
 router.post(
 
     "/:id/publish",
+
+    validateUuid("id"),
 
     publishInvoice
 

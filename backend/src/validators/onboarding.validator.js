@@ -1,3 +1,4 @@
+
 import { z } from "zod";
 
 // ==================== CUSTOMER INTAKE ====================
@@ -11,15 +12,15 @@ export const createGuestSchema = z.object({
 
     email: z.string()
         .trim()
-        .email()
         .max(254)
+        .email()
         .transform(value => value.toLowerCase()),
 
     phone: z.string()
         .trim()
         .regex(
-            /^\+[1-9]\d{7,14}$/,
-            "Enter a valid international phone number"
+            /^\+1[2-9]\d{2}[2-9]\d{6}$/,
+            "Enter a valid North American phone number with +1"
         ),
 
     category: z.enum([

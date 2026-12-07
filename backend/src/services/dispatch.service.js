@@ -1,6 +1,7 @@
 
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
+import { z } from "zod";
 
 // ==================== CUSTOMER PROJECTION ====================
 
@@ -165,7 +166,7 @@ export async function getTechnicianRoster(client = prisma) {
 }
 
 // ==================== ADMIN MANUAL ASSIGNMENT ====================
-
+const maxRetries = 3;
 export async function assignSessionManually({
 
     sessionId,
@@ -175,6 +176,42 @@ export async function assignSessionManually({
     superTechnicianId
 
 }) {
+
+    const uuidSchema = z.string().uuid();
+
+        if (!uuidSchema.safeParse(sessionId).success) {
+
+            throw new ApiError(
+                400,
+                "Invalid support session ID"
+            );
+
+        }
+
+        if (
+            agentId !== undefined &&
+            !uuidSchema.safeParse(agentId).success
+        ) {
+
+            throw new ApiError(
+                400,
+                "Invalid employee ID"
+            );
+
+        }
+
+        if (
+            superTechnicianId !== undefined &&
+            superTechnicianId !== null &&
+            !uuidSchema.safeParse(superTechnicianId).success
+        ) {
+
+            throw new ApiError(
+                400,
+                "Invalid super technician ID"
+            );
+
+        }
 
     const maxRetries = 3;
 

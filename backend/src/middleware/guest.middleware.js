@@ -1,3 +1,4 @@
+
 import crypto from "node:crypto";
 
 import prisma from "../config/prisma.js";
@@ -9,9 +10,13 @@ import asyncHandler from "../utils/asyncHandler.js";
 export const authenticateGuest = asyncHandler(
     async (req, res, next) => {
 
-        const authorization = req.headers.authorization;
+        const authorization =
+            req.headers.authorization;
 
-        if (!authorization?.startsWith("Bearer ")) {
+        if (
+            typeof authorization !== "string" ||
+            authorization.length > 100
+        ) {
 
             throw new ApiError(
                 401,
@@ -20,9 +25,11 @@ export const authenticateGuest = asyncHandler(
 
         }
 
-        const token = authorization.slice(7).trim();
+        const match = authorization.match(
+            /^Bearer ([a-f0-9]{64})$/i
+        );
 
-        if (!/^[a-f0-9]{64}$/.test(token)) {
+        if (!match) {
 
             throw new ApiError(
                 401,
@@ -31,22 +38,35 @@ export const authenticateGuest = asyncHandler(
 
         }
 
+        const token = match[1];
+
         const tokenHash = crypto
             .createHash("sha256")
             .update(token)
             .digest("hex");
 
-        const session = await prisma.supportSession.findUnique({
+        // Retrieve only authentication-related fields.
 
-            where: {
-                guestTokenHash: tokenHash
-            },
+        const session =
+            await prisma.supportSession.findUnique({
 
-            include: {
-                customer: true
-            }
+                where: {
+                    guestTokenHash: tokenHash
+                },
 
-        });
+                select: {
+
+                    id: true,
+                    customerId: true,
+                    status: true,
+                    mode: true,
+                    agentId: true,
+                    superTechnicianId: true,
+                    guestTokenExpiresAt: true
+
+                }
+
+            });
 
         if (
             !session ||
@@ -61,9 +81,25 @@ export const authenticateGuest = asyncHandler(
 
         }
 
+        if (
+            !["PENDING", "ACTIVE", "CLOSED"]
+                .includes(session.status)
+        ) {
+
+            throw new ApiError(
+                403,
+                "Guest session unavailable"
+            );
+
+        }
+
         req.guestSession = session;
 
-        next();
+        req.guestTokenHash = tokenHash;
+
+        res.set("Cache-Control", "no-store");
+
+        return next();
 
     }
 );

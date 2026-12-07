@@ -3,6 +3,23 @@ import { Prisma } from "@prisma/client";
 
 import ApiError from "../utils/ApiError.js";
 
+export function getInvoiceDueDate({ value, unit }, now) {
+    const milliseconds = { MINUTES: 60_000, HOURS: 3_600_000, DAYS: 86_400_000 };
+    if (unit !== "MONTHS") return new Date(now.getTime() + value * milliseconds[unit]);
+
+    const due = new Date(now);
+    const day = due.getUTCDate();
+    due.setUTCDate(1);
+    due.setUTCMonth(due.getUTCMonth() + value);
+    const lastDay = new Date(Date.UTC(due.getUTCFullYear(), due.getUTCMonth() + 1, 0));
+    due.setUTCDate(Math.min(day, lastDay.getUTCDate()));
+    return due;
+}
+
+export function isInvoiceLinkExpired(invoice) {
+    return Boolean(invoice.dueDate && invoice.dueDate <= new Date());
+}
+
 // ==================== CALCULATE INVOICE ====================
 
 export const calculateInvoice = (

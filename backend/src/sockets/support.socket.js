@@ -171,7 +171,12 @@ export const registerSupportSocket = (io) => {
 
             // ==================== JOIN AUTHORIZED ROOM ====================
 
-            await socket.join(room);
+            if (role !== "CUSTOMER") {
+                await socket.join([room, `support-staff:${userId}`, `support-staff:${userId}:${sessionId}`]);
+                if (!(await isAuthorized())) return socket.disconnect(true);
+            } else {
+                await socket.join(room);
+            }
 
             socket.emit("support:connected", {
 

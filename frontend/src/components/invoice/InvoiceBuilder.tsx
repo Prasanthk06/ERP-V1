@@ -22,8 +22,10 @@ import { Button } from '@/components/ui/Button';
 import { invoiceService } from '@/services/invoice.service';
 
 import type {
+  DurationUnit,
   Invoice,
   InvoiceItemInput,
+  InvoiceExpiry,
   PublishedInvoice,
 } from '@/services/invoice.service';
 
@@ -33,7 +35,10 @@ interface InvoiceBuilderProps {
   sessionId: string;
   customerNumber: number;
   customerName: string;
+  existingIssue?: string | null;
   existingDiagnosis?: string | null;
+  onInvoiceGenerated?: () => void;
+  draftsOnly?: boolean;
 }
 
 const inputClass =
@@ -57,15 +62,27 @@ export const InvoiceBuilder: React.FC<
   sessionId,
   customerNumber,
   customerName,
+  existingIssue,
   existingDiagnosis,
+  onInvoiceGenerated,
+  draftsOnly = false,
 }) => {
+
+  const [technicalIssue, setTechnicalIssue] = useState(
+    existingIssue ?? ''
+  );
 
   const [diagnosis, setDiagnosis] = useState(
     existingDiagnosis ?? ''
   );
 
   const [diagnosisSaved, setDiagnosisSaved] =
-    useState(false);
+    useState(Boolean(existingDiagnosis?.trim()));
+
+  const [expiryValue, setExpiryValue] = useState(7);
+  const [expiryUnit, setExpiryUnit] = useState<InvoiceExpiry['unit']>('DAYS');
+  const [durationValue, setDurationValue] = useState<number>(1);
+  const [durationUnit, setDurationUnit] = useState<DurationUnit>('HOURS');
 
   // ==================== BILLING COUNTRY ====================
 
@@ -124,9 +141,9 @@ export const InvoiceBuilder: React.FC<
             sessionId
           );
 
-        const existing = session.invoices?.find(
-          item => item.status !== 'CANCELLED'
-        );
+        const draft = session.invoices?.find((item) => item.status === 'DRAFT');
+        const existing = draft ?? (draftsOnly ? undefined
+          : session.invoices?.find((item) => item.status !== 'CANCELLED'));
 
         const savedInvoice = existing
           ? await invoiceService.getById(existing.id)
@@ -165,7 +182,7 @@ export const InvoiceBuilder: React.FC<
       cancelled = true;
     };
 
-  }, [sessionId]);
+  }, [sessionId, draftsOnly]);
 
   // ==================== PREVIEW TOTALS ====================
 
@@ -307,12 +324,14 @@ export const InvoiceBuilder: React.FC<
 
     setError(null);
 
-    if (!diagnosisSaved) {
-
-      setError('Save the technical diagnosis first.');
-
+    if (technicalIssue.trim().length < 3) {
+      setError('Enter the technical issue before generating the invoice.');
       return;
+    }
 
+    if (diagnosis.trim().length < 5) {
+      setError('Describe how the issue was solved (at least 5 characters).');
+      return;
     }
 
     if (
@@ -378,28 +397,26 @@ export const InvoiceBuilder: React.FC<
     try {
 
       const result = await invoiceService.create({
-
         supportSessionId: sessionId,
-
         billingCountry,
-
         currency,
-
         items: items.map(item => ({
           description: item.description.trim(),
           quantity: item.quantity,
           unitPrice: item.unitPrice,
         })),
-
         taxAmount,
-
         discount,
-
+        technicalIssue: technicalIssue.trim(),
+        resolutionSummary: diagnosis.trim(),
+        durationValue,
+        durationUnit,
         notes: notes.trim(),
-
       });
 
+      setDiagnosisSaved(true);
       setInvoice(result);
+      onInvoiceGenerated?.();
 
       toast.success(
         'Draft invoice generated successfully.'
@@ -439,7 +456,7 @@ export const InvoiceBuilder: React.FC<
     try {
 
       const result =
-        await invoiceService.publish(invoice.id);
+        await invoiceService.publish(invoice.id, { value: expiryValue, unit: expiryUnit });
 
       setPublished(result);
 
@@ -449,6 +466,7 @@ export const InvoiceBuilder: React.FC<
               ...previous,
               status: result.status,
               paymentUrl: result.paymentUrl,
+              dueDate: result.dueDate,
             }
           : null
       );
@@ -456,6 +474,7 @@ export const InvoiceBuilder: React.FC<
       toast.success(
         'Customer invoice link generated.'
       );
+      onInvoiceGenerated?.();
 
     } catch (err) {
 
@@ -501,80 +520,74 @@ export const InvoiceBuilder: React.FC<
 
     <div className="space-y-6">
 
-      {/* TECHNICAL DIAGNOSIS */}
+      {/* TECHNICAL ISSUE & HOW IT WAS SOLVED */}
 
-      <section className="border border-slate-200 bg-white p-5">
+      <section className="rounded-2xl border border-[#E8EDF4] bg-white p-5 space-y-4">
 
-        <h2 className="font-display text-lg font-bold text-navy-900">
+        <div>
+          <h2 className="font-display text-lg font-bold text-[#0F172A]">
+            Technical Issue &amp; Resolution Summary
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Specify the technical issue reported and explain how it was resolved before generating the invoice.
+          </p>
+        </div>
 
-          Technical Diagnosis
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-slate-700">
+            What Technical Issue Occurred?
+          </label>
+          <textarea
+            rows={2}
+            maxLength={5000}
+            value={technicalIssue}
+            disabled={disabled || locked}
+            placeholder="Describe the customer's technical problem..."
+            onChange={event => setTechnicalIssue(event.target.value)}
+            className={inputClass}
+          />
+        </div>
 
-        </h2>
+        <div className="space-y-1.5">
+          <label className="block text-xs font-semibold text-slate-700">
+            How It Was Solved (Technical Diagnosis &amp; Resolution) <span className="text-rose-500">*</span>
+          </label>
+          <textarea
+            rows={3}
+            maxLength={10000}
+            value={diagnosis}
+            disabled={disabled || locked}
+            placeholder="Explain steps performed, root cause resolved, and verification..."
+            onChange={event => {
+              setDiagnosis(event.target.value);
+              setDiagnosisSaved(false);
+            }}
+            className={inputClass}
+          />
+        </div>
 
-        <p className="mt-1 text-sm text-slate-500">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Button
+              type="button"
+              onClick={saveDiagnosis}
+              disabled={
+                disabled ||
+                locked ||
+                diagnosis.trim().length < 5
+              }
+            >
+              <Save className="h-4 w-4" />
+              Save Resolution
+            </Button>
 
-          Record the issue identified and work performed.
-
-        </p>
-
-        <textarea
-
-          rows={4}
-
-          maxLength={10000}
-
-          value={diagnosis}
-
-          disabled={disabled || locked}
-
-          placeholder="Enter technical findings..."
-
-          onChange={event => {
-
-            setDiagnosis(event.target.value);
-
-            setDiagnosisSaved(false);
-
-          }}
-
-          className={`${inputClass} mt-4`}
-
-        />
-
-        <div className="mt-3 flex items-center gap-3">
-
-          <Button
-
-            type="button"
-
-            onClick={saveDiagnosis}
-
-            disabled={
-              disabled ||
-              locked ||
-              diagnosis.trim().length < 5
-            }
-
-          >
-
-            <Save className="h-4 w-4" />
-
-            Save Diagnosis
-
-          </Button>
-
-          {diagnosisSaved && (
-
-            <span className="flex items-center gap-1 text-sm text-emerald-700">
-
-              <CheckCircle2 className="h-4 w-4" />
-
-              Saved
-
-            </span>
-
-          )}
-
+            {diagnosisSaved && (
+              <span className="flex items-center gap-1 text-sm text-emerald-700">
+                <CheckCircle2 className="h-4 w-4" />
+                Saved
+              </span>
+            )}
+          </div>
         </div>
 
       </section>
@@ -714,11 +727,60 @@ export const InvoiceBuilder: React.FC<
 
               </div>
 
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="service-duration-value" className="mb-2 block text-sm font-semibold">
+                    Service Duration Count
+                  </label>
+                  <select
+                    id="service-duration-value"
+                    value={durationValue}
+                    disabled={disabled}
+                    onChange={event => setDurationValue(Number(event.target.value))}
+                    className={inputClass}
+                  >
+                    {Array.from({ length: 365 }, (_, i) => i + 1).map(n => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="service-duration-unit" className="mb-2 block text-sm font-semibold">
+                    Duration Unit (Hours / Days / Months)
+                  </label>
+                  <select
+                    id="service-duration-unit"
+                    value={durationUnit}
+                    disabled={disabled}
+                    onChange={event => setDurationUnit(event.target.value as DurationUnit)}
+                    className={inputClass}
+                  >
+                    <option value="HOURS">Hours</option>
+                    <option value="DAYS">Days</option>
+                    <option value="MONTHS">Months</option>
+                  </select>
+                </div>
+              </div>
+
               <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
 
                 <CheckCircle2 className="h-4 w-4" />
 
-                Supported billing region
+                Supported billing region • Billing duration: {durationValue}{' '}
+                {durationUnit === 'HOURS'
+                  ? durationValue === 1
+                    ? 'Hour'
+                    : 'Hours'
+                  : durationUnit === 'DAYS'
+                    ? durationValue === 1
+                      ? 'Day'
+                      : 'Days'
+                    : durationValue === 1
+                      ? 'Month'
+                      : 'Months'}
 
               </div>
 
@@ -1172,13 +1234,32 @@ export const InvoiceBuilder: React.FC<
 
             </div>
 
-            {invoice.status === 'DRAFT' && (
+            {invoice.dueDate && (
+              <p className="text-sm text-slate-600">Payment link expires {new Date(invoice.dueDate).toLocaleString()}</p>
+            )}
 
+            {invoice.status === 'DRAFT' && (
+              <div className="space-y-3">
+                <fieldset className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
+                  <legend className="px-2 text-sm font-semibold">Payment link expiry after publishing</legend>
+                  <label className="text-sm">Duration
+                    <input className={inputClass} type="number" min={1} max={365} step={1}
+                      value={expiryValue || ''} onChange={(event) => setExpiryValue(Number(event.target.value))} />
+                  </label>
+                  <label className="text-sm">Unit
+                    <select className={inputClass} value={expiryUnit} onChange={(event) => setExpiryUnit(event.target.value as InvoiceExpiry['unit'])}>
+                      <option value="MINUTES">Minutes</option>
+                      <option value="HOURS">Hours</option>
+                      <option value="DAYS">Days</option>
+                      <option value="MONTHS">Months</option>
+                    </select>
+                  </label>
+                </fieldset>
               <Button
 
                 type="button"
 
-                disabled={disabled}
+                disabled={disabled || !Number.isInteger(expiryValue) || expiryValue < 1 || expiryValue > 365}
 
                 onClick={publishInvoice}
 
@@ -1189,7 +1270,7 @@ export const InvoiceBuilder: React.FC<
                   : 'Publish Invoice'}
 
               </Button>
-
+              </div>
             )}
 
             {invoice.status !== 'DRAFT' && !published && (

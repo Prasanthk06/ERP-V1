@@ -15,6 +15,7 @@ interface PerspectiveServiceCardProps {
   offset: number;
   spreadX: number;
   dragDeltaX: number;
+  webglActive?: boolean;
   onSelect: () => void;
   onViewDetails: (service: CorporateService) => void;
   onPurchase: (service: CorporateService) => void;
@@ -27,6 +28,7 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
   offset,
   spreadX,
   dragDeltaX,
+  webglActive = false,
   onSelect,
   onViewDetails,
   onPurchase,
@@ -47,9 +49,9 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
     handleMouseLeave,
   } = useCardPerspective(isActive && !reducedMotion, 4);
 
-  // Compute 3D spatial placement
+  // Compute 3D Coverflow spatial arc & depth placement
   let translateX = 0;
-  let translateZ = 160;
+  let translateZ = 110;
   let cardRotateY = 0;
   let scale = 1;
   let opacity = 1;
@@ -57,28 +59,28 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
 
   if (absOffset === 0) {
     translateX = dragDeltaX * 0.45;
-    translateZ = 160;
+    translateZ = 110;
     cardRotateY = 0;
     scale = 1;
     opacity = 1;
     zIndex = 30;
   } else if (absOffset === 1) {
-    translateX = sign * spreadX + dragDeltaX * 0.35;
-    translateZ = -160;
-    cardRotateY = -sign * 45;
-    scale = 0.78;
-    opacity = 0.62;
+    translateX = sign * spreadX * 0.96 + dragDeltaX * 0.32;
+    translateZ = -140;
+    cardRotateY = -sign * 42;
+    scale = 0.84;
+    opacity = 0.92;
     zIndex = 20;
   } else if (absOffset === 2) {
-    translateX = sign * (spreadX * 1.48) + dragDeltaX * 0.2;
-    translateZ = -340;
+    translateX = sign * (spreadX * 1.56) + dragDeltaX * 0.2;
+    translateZ = -330;
     cardRotateY = -sign * 56;
-    scale = 0.6;
-    opacity = 0.3;
+    scale = 0.68;
+    opacity = 0.56;
     zIndex = 10;
   } else {
-    translateX = sign * (spreadX * 1.68);
-    translateZ = -460;
+    translateX = sign * (spreadX * 1.8);
+    translateZ = -490;
     cardRotateY = -sign * 64;
     scale = 0.48;
     opacity = 0;
@@ -110,7 +112,7 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
       style={{ zIndex }}
       onClick={!isActive && opacity > 0 ? onSelect : undefined}
       className={cn(
-        'absolute left-1/2 top-1/2 -ml-[160px] -mt-[285px] w-[320px] sm:-ml-[200px] sm:-mt-[300px] sm:w-[400px] lg:-ml-[215px] lg:-mt-[305px] lg:w-[430px]',
+        'absolute left-1/2 top-1/2 -ml-[145px] -mt-[234px] w-[290px] sm:-ml-[174px] sm:-mt-[248px] sm:w-[348px] lg:-ml-[186px] lg:-mt-[248px] lg:w-[372px]',
         !isActive && opacity > 0 && 'cursor-pointer',
         opacity === 0 && 'pointer-events-none'
       )}
@@ -129,10 +131,23 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
             : undefined
         }
         className={cn(
-          'perspective-service-card relative flex min-h-[560px] flex-col justify-between rounded-[28px] border border-[#E5E7EB] bg-white p-6 sm:min-h-[600px] sm:p-7',
+          'perspective-service-card relative flex h-[468px] flex-col justify-between overflow-hidden rounded-[24px] border border-[#E5E7EB] bg-white p-5 sm:h-[496px] sm:p-6',
           !isActive && 'perspective-service-card--inactive'
         )}
       >
+        {/* Realistic directional Coverflow shading sheen on angled side cards */}
+        {!isActive && (
+          <div
+            aria-hidden="true"
+            className={cn(
+              'pointer-events-none absolute inset-0 z-10 rounded-[28px]',
+              offset < 0
+                ? 'bg-gradient-to-l from-slate-900/[0.08] via-slate-900/[0.02] to-transparent'
+                : 'bg-gradient-to-r from-slate-900/[0.08] via-slate-900/[0.02] to-transparent'
+            )}
+          />
+        )}
+
         {/* Top Row: Category + Reference Number + Directional Arrow */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
@@ -161,67 +176,68 @@ export const PerspectiveServiceCard: React.FC<PerspectiveServiceCardProps> = ({
         {/* Center Studio Visual Area */}
         <motion.div
           style={
-            isActive && !reducedMotion
+            isActive && !reducedMotion && !webglActive
               ? { x: visualShiftX, y: visualShiftY }
               : undefined
           }
-          className="my-3"
+          className="mt-2.5 mb-2 shrink-0"
         >
           <ServiceCardVisual
             serviceId={service.id}
             iconName={service.iconName}
             serviceName={service.name}
+            webglActive={webglActive}
           />
         </motion.div>
 
         {/* Content Area: Title, Full Description, Key Deliverables, Pricing & Timeline */}
-        <div className="space-y-3">
+        <div className="space-y-2">
           <div>
-            <h3 className="font-display text-xl font-bold tracking-tight text-[#111827] sm:text-[1.35rem]">
+            <h3 className="font-display text-lg font-bold tracking-tight text-[#111827] sm:text-xl">
               {service.name}
             </h3>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563] sm:text-[13px]">
+            <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-[#4B5563] sm:text-xs">
               {service.shortDescription}
             </p>
           </div>
 
           {service.keyFeatures.length > 0 && (
-            <ul className="space-y-1.5 rounded-2xl bg-[#F8FAFC] px-3.5 py-2.5 ring-1 ring-[#E5E7EB]/80">
+            <ul className="space-y-1 rounded-xl bg-[#F8FAFC] px-3 py-2 ring-1 ring-[#E5E7EB]/80">
               {service.keyFeatures.slice(0, 3).map((feature) => (
                 <li
                   key={feature}
-                  className="flex items-start gap-2 text-[11px] leading-snug text-[#1F2937] sm:text-xs"
+                  className="flex items-start gap-1.5 text-[11px] leading-snug text-[#1F2937]"
                 >
                   <Check
-                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#2855FF]"
+                    className="mt-0.5 h-3 w-3 shrink-0 text-[#2855FF]"
                     aria-hidden="true"
                   />
-                  <span>{feature}</span>
+                  <span className="truncate">{feature}</span>
                 </li>
               ))}
             </ul>
           )}
 
-          <div className="flex items-end justify-between border-t border-[#E5E7EB] pt-3">
+          <div className="flex items-end justify-between border-t border-[#E5E7EB] pt-2.5">
             <div>
-              <p className="font-display text-base font-bold text-[#14243B] tabular-nums sm:text-lg">
+              <p className="font-display text-sm font-bold text-[#14243B] tabular-nums sm:text-base">
                 {isQuoteOnly
                   ? service.isPlaceholder
                     ? 'Custom Scope Quote'
                     : 'Zero Upfront Fee'
                   : formatCurrency(service.pricing.amount, service.pricing.currency)}
               </p>
-              <p className="text-[11px] text-[#6B7280]">{service.pricing.billingLabel}</p>
+              <p className="text-[10px] text-[#6B7280]">{service.pricing.billingLabel}</p>
             </div>
-            <div className="flex items-center gap-1 text-right text-[11px] font-medium text-[#6B7280]">
-              <Clock className="h-3.5 w-3.5 shrink-0 text-[#2855FF]" aria-hidden="true" />
+            <div className="flex items-center gap-1 text-right text-[10px] font-medium text-[#6B7280]">
+              <Clock className="h-3 w-3 shrink-0 text-[#2855FF]" aria-hidden="true" />
               <span>{service.estimatedTimeline}</span>
             </div>
           </div>
         </div>
 
         {/* Bottom Actions */}
-        <div className="mt-5 grid grid-cols-2 gap-2.5">
+        <div className="mt-3 grid grid-cols-2 gap-2">
           <Button
             type="button"
             variant="outline"

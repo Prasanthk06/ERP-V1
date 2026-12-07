@@ -5,17 +5,19 @@ interface ServiceCardVisualProps {
   serviceId: string;
   iconName: CorporateService['iconName'];
   serviceName: string;
+  webglActive?: boolean;
 }
 
 /**
- * Renders bespoke studio-lit silver & frosted-glass sculptural visuals
- * tailored to each Lin and S Corporation service domain without spawning
- * multiple WebGL contexts.
+ * Renders an obsidian-slate architectural studio showcase bay for the live
+ * shared WebGL floating 3D metallic sculpture (falling back cleanly to SVG
+ * sculptures when WebGL is unavailable).
  */
 export const ServiceCardVisual: React.FC<ServiceCardVisualProps> = ({
   serviceId,
   iconName,
   serviceName,
+  webglActive = false,
 }) => {
   const uid = serviceId.replace(/[^a-zA-Z0-9]/g, '');
 
@@ -231,47 +233,63 @@ export const ServiceCardVisual: React.FC<ServiceCardVisualProps> = ({
 
   return (
     <div
-      className="relative flex h-32 w-full items-center justify-center rounded-2xl bg-[#F5F5F7] sm:h-36"
+      className="relative flex h-[138px] w-full items-center justify-center overflow-hidden rounded-2xl border border-[#1E293B] bg-[radial-gradient(ellipse_at_50%_18%,#1C2B4B_0%,#0E1629_58%,#060A13_100%)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.16),0_12px_28px_-14px_rgba(15,23,42,0.5)] sm:h-[148px]"
       aria-label={`${serviceName} visual sculpture`}
     >
-      <svg
-        viewBox="0 0 260 220"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-        className="h-full w-auto max-w-[230px]"
-      >
-        <defs>
-          <linearGradient id={`silverMetal-${uid}`} x1="40" y1="30" x2="220" y2="190" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="32%" stopColor="#DCE5F0" />
-            <stop offset="68%" stopColor="#94A7C2" />
-            <stop offset="100%" stopColor="#E6EDF6" />
-          </linearGradient>
+      {/* Ambient studio pedestal rim & spotlight reflection */}
+      <div
+        className="pointer-events-none absolute inset-x-0 bottom-2 mx-auto h-7 w-3/5 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(56,118,255,0.34)_0%,rgba(40,85,255,0.08)_55%,transparent_80%)] blur-md"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute bottom-4 left-1/2 h-4 w-36 -translate-x-1/2 rounded-[100%] border border-white/10 bg-white/[0.02]"
+        aria-hidden="true"
+      />
+      <div
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_30%_15%,rgba(255,255,255,0.08),transparent_48%)]"
+        aria-hidden="true"
+      />
 
-          <linearGradient id={`glassBlue-${uid}`} x1="50" y1="40" x2="210" y2="180" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#DCE5F0" />
-            <stop offset="48%" stopColor="#6D94F5" />
-            <stop offset="100%" stopColor="#14243B" />
-          </linearGradient>
+      {!webglActive && (
+        <svg
+          viewBox="0 0 260 220"
+          fill="none"
+          xmlns="http://www.w3.org/2000/svg"
+          className="relative z-10 h-full w-auto max-w-[220px]"
+        >
+          <defs>
+            <linearGradient id={`silverMetal-${uid}`} x1="40" y1="30" x2="220" y2="190" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FFFFFF" />
+              <stop offset="32%" stopColor="#DCE5F0" />
+              <stop offset="68%" stopColor="#94A7C2" />
+              <stop offset="100%" stopColor="#E6EDF6" />
+            </linearGradient>
 
-          <linearGradient id={`glassPlane-${uid}`} x1="60" y1="40" x2="200" y2="190" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
-            <stop offset="55%" stopColor="#E5ECF6" stopOpacity="0.82" />
-            <stop offset="100%" stopColor="#CBD7E8" stopOpacity="0.72" />
-          </linearGradient>
+            <linearGradient id={`glassBlue-${uid}`} x1="50" y1="40" x2="210" y2="180" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#DCE5F0" />
+              <stop offset="48%" stopColor="#6D94F5" />
+              <stop offset="100%" stopColor="#2855FF" />
+            </linearGradient>
 
-          <radialGradient id={`studioFloorShadow-${uid}`} cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#14243B" stopOpacity="0.16" />
-            <stop offset="65%" stopColor="#6B7280" stopOpacity="0.06" />
-            <stop offset="100%" stopColor="#F5F5F7" stopOpacity="0" />
-          </radialGradient>
-        </defs>
+            <linearGradient id={`glassPlane-${uid}`} x1="60" y1="40" x2="200" y2="190" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
+              <stop offset="55%" stopColor="#E5ECF6" stopOpacity="0.82" />
+              <stop offset="100%" stopColor="#CBD7E8" stopOpacity="0.72" />
+            </linearGradient>
 
-        {/* Soft studio contact shadow */}
-        <ellipse cx="130" cy="196" rx="76" ry="12" fill={`url(#studioFloorShadow-${uid})`} />
+            <radialGradient id={`studioFloorShadow-${uid}`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor="#2855FF" stopOpacity="0.35" />
+              <stop offset="65%" stopColor="#1E3A8A" stopOpacity="0.12" />
+              <stop offset="100%" stopColor="#070B14" stopOpacity="0" />
+            </radialGradient>
+          </defs>
 
-        {renderSculpture()}
-      </svg>
+          {/* Soft studio contact shadow */}
+          <ellipse cx="130" cy="196" rx="76" ry="12" fill={`url(#studioFloorShadow-${uid})`} />
+
+          {renderSculpture()}
+        </svg>
+      )}
     </div>
   );
 };

@@ -3,20 +3,18 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bell,
-  Briefcase,
   ChevronRight,
-  ClipboardCheck,
   CreditCard,
   LayoutDashboard,
   LogOut,
   Menu,
-  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   Settings,
   ShoppingBag,
   Users,
+  UsersRound,
   X,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -55,13 +53,13 @@ const SIDEBAR_LINKS: SidebarLinkItem[] = [
     label: 'Customers',
     icon: Users,
     visible: true,
-    allowedRoles: ['ADMIN'],
+    allowedRoles: ['ADMIN', 'AGENT', 'SUPER_TECHNICIAN'],
   },
   {
-    to: '/admin/services',
-    label: 'Services',
-    icon: Briefcase,
-    visible: env.enableAdminServiceManagement,
+    to: '/admin/employees',
+    label: 'Employees',
+    icon: UsersRound,
+    visible: true,
     allowedRoles: ['ADMIN'],
   },
   {
@@ -77,20 +75,6 @@ const SIDEBAR_LINKS: SidebarLinkItem[] = [
     icon: CreditCard,
     visible: true,
     allowedRoles: ['ADMIN'],
-  },
-  {
-    to: '/admin/onboarding',
-    label: 'Onboarding Intake',
-    icon: ClipboardCheck,
-    visible: true,
-    allowedRoles: ['ADMIN'],
-  },
-  {
-    to: '/admin/conversations',
-    label: 'Support Sessions',
-    icon: MessageSquare,
-    visible: env.enableAiChat,
-    allowedRoles: ['ADMIN', 'AGENT', 'SUPER_TECHNICIAN'],
   },
   {
     to: '/admin/settings',
@@ -134,11 +118,22 @@ export const AdminLayout: React.FC = () => {
         ? 'Super Technician Portal'
         : 'Employee Portal';
 
+  const customersPath =
+    userRole === 'ADMIN'
+      ? '/admin/customers'
+      : userRole === 'SUPER_TECHNICIAN'
+        ? '/super-tech/customers'
+        : '/employee/customers';
+
   const navLinks = SIDEBAR_LINKS.filter(
     (item) => item.visible && item.allowedRoles.includes(userRole)
-  ).map((item) =>
-    item.label === 'Support Dashboard' ? { ...item, to: portalHome } : item
-  );
+  ).map((item) => {
+    if (item.label === 'Support Dashboard') return { ...item, to: portalHome };
+    if (item.label === 'Customers') {
+      return { ...item, to: customersPath, label: userRole === 'AGENT' ? 'Customer Management' : item.label };
+    }
+    return item;
+  });
 
   const currentModule =
     navLinks.find((link) => location.pathname.startsWith(link.to))?.label ?? 'CRM';
@@ -154,26 +149,32 @@ export const AdminLayout: React.FC = () => {
   const handleGlobalSearch = (e: React.FormEvent) => {
     e.preventDefault();
     if (!globalQuery.trim()) return;
+    if (!isAdmin) return;
     navigate(`/admin/customers?q=${encodeURIComponent(globalQuery.trim())}`);
     setGlobalQuery('');
   };
 
   return (
-    <div className="flex min-h-screen bg-slate-50">
-      {/* Desktop Sidebar */}
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#F4F6FA]">
+      {/* Desktop Fixed Light Vento-Style Sidebar */}
       <aside
         className={cn(
-          'hidden border-r border-white/[0.08] bg-[#080C14] text-slate-300 lg:flex lg:flex-col transition-all duration-200',
+          'hidden h-full shrink-0 overflow-y-auto border-r border-[#E8EDF4] bg-white text-slate-600 lg:flex lg:flex-col transition-all duration-200',
           collapsed ? 'w-20' : 'w-64'
         )}
       >
-        <div className="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
+        <div className="flex h-16 items-center justify-between border-b border-[#E8EDF4] px-4">
           <Link to={portalHome} className="overflow-hidden">
-            <BrandLogo variant="light" compact />
+            <BrandLogo variant="dark" compact />
           </Link>
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-5" aria-label="CRM Modules">
+          {!collapsed && (
+            <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+              Operations Workspace
+            </p>
+          )}
           {navLinks.map((item) => {
             const Icon = item.icon;
             return (
@@ -182,25 +183,44 @@ export const AdminLayout: React.FC = () => {
                 to={item.to}
                 className={({ isActive }) =>
                   cn(
-                    'flex items-center gap-3 rounded-md border-l-2 px-3 py-2.5 text-[13px] font-medium transition-colors duration-150',
+                    'flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all duration-150',
                     isActive
-                      ? 'border-[#2855FF] bg-white/[0.07] text-white'
-                      : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
+                      ? 'bg-[#EFF4FF] font-semibold text-[#0F172A] shadow-2xs ring-1 ring-blue-100'
+                      : 'text-slate-500 hover:bg-slate-50 hover:text-[#0F172A]'
                   )
                 }
               >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-                {!collapsed && <span>{item.label}</span>}
+                {({ isActive }) => (
+                  <>
+                    <Icon
+                      className={cn('h-4 w-4 shrink-0', isActive ? 'text-[#2563EB]' : 'text-slate-400')}
+                      aria-hidden="true"
+                    />
+                    {!collapsed && <span>{item.label}</span>}
+                  </>
+                )}
               </NavLink>
             );
           })}
         </nav>
 
-        <div className="border-t border-navy-800 p-3 space-y-2">
+        <div className="space-y-2 border-t border-[#E8EDF4] p-3">
+          {!collapsed && adminUser && (
+            <div className="flex items-center gap-2.5 rounded-xl bg-[#F8FAFC] px-3 py-2.5 ring-1 ring-[#E8EDF4]">
+              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white">
+                {(adminUser.name || 'S').charAt(0).toUpperCase()}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-[#0F172A]">{adminUser.name}</p>
+                <p className="truncate text-[10px] text-slate-400">{portalLabel}</p>
+              </div>
+            </div>
+          )}
+
           <button
             type="button"
             onClick={toggleSidebar}
-            className="flex w-full items-center gap-3 rounded-sm px-3 py-2 text-xs font-medium text-slate-300 hover:bg-navy-900 hover:text-white"
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#0F172A]"
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {collapsed ? (
@@ -215,7 +235,7 @@ export const AdminLayout: React.FC = () => {
           <button
             type="button"
             onClick={handleLogout}
-            className="flex w-full items-center gap-3 rounded-sm px-3 py-2 text-xs font-medium text-red-300 hover:bg-navy-900 hover:text-red-200"
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50"
           >
             <LogOut className="h-4 w-4 shrink-0" />
             {!collapsed && <span>Sign Out</span>}
@@ -227,18 +247,18 @@ export const AdminLayout: React.FC = () => {
       {mobileNavOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden" role="dialog" aria-modal="true">
           <div
-            className="fixed inset-0 bg-navy-950/60"
+            className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex w-64 flex-col bg-[#080C14] text-slate-300">
-            <div className="flex h-16 items-center justify-between border-b border-white/[0.08] px-4">
-              <BrandLogo variant="light" compact />
+          <aside className="relative z-10 flex w-64 flex-col bg-white text-slate-600 shadow-2xl">
+            <div className="flex h-16 items-center justify-between border-b border-[#E8EDF4] px-4">
+              <BrandLogo variant="dark" compact />
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
                 aria-label="Close sidebar"
-                className="p-1.5 text-slate-300 hover:text-white"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-[#0F172A]"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -253,10 +273,10 @@ export const AdminLayout: React.FC = () => {
                     onClick={() => setMobileNavOpen(false)}
                     className={({ isActive }) =>
                       cn(
-                        'flex items-center gap-3 rounded-md border-l-2 px-3 py-2.5 text-[13px] font-medium transition-colors',
+                        'flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors',
                         isActive
-                          ? 'border-[#2855FF] bg-white/[0.07] text-white'
-                          : 'border-transparent text-slate-400 hover:bg-white/[0.04] hover:text-white'
+                          ? 'bg-[#EFF4FF] font-semibold text-[#0F172A]'
+                          : 'text-slate-500 hover:bg-slate-50 hover:text-[#0F172A]'
                       )
                     }
                   >
@@ -266,11 +286,11 @@ export const AdminLayout: React.FC = () => {
                 );
               })}
             </nav>
-            <div className="border-t border-navy-800 p-3">
+            <div className="border-t border-[#E8EDF4] p-3">
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex w-full items-center gap-3 rounded-sm px-3 py-2 text-xs font-medium text-red-300 hover:bg-navy-900"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50"
               >
                 <LogOut className="h-4 w-4" />
                 <span>Sign Out</span>
@@ -281,8 +301,8 @@ export const AdminLayout: React.FC = () => {
       )}
 
       {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="shrink-0 z-30 border-b border-[#E8EDF4] bg-white/95 backdrop-blur-md">
           <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6">
             <div className="flex items-center gap-3">
               <button
@@ -316,7 +336,7 @@ export const AdminLayout: React.FC = () => {
                       onChange={(e) => setGlobalQuery(e.target.value)}
                       placeholder="Search customers..."
                       aria-label="Global CRM customer search"
-                      className="h-8 w-52 rounded-sm border border-slate-200 bg-slate-50 pl-8 pr-3 text-xs text-navy-900 focus:border-corporate-blue focus:bg-white focus:outline-none"
+                      className="h-9 w-56 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] pl-9 pr-3.5 text-xs text-[#0F172A] transition-colors focus:border-[#2563EB] focus:bg-white focus:outline-none"
                     />
                   </div>
                 </form>
@@ -333,7 +353,7 @@ export const AdminLayout: React.FC = () => {
                   type="button"
                   onClick={() => setNotifOpen((prev) => !prev)}
                   aria-label="Open notifications"
-                  className="relative rounded-sm border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 hover:text-navy-900"
+                  className="relative rounded-full border border-[#E2E8F0] bg-white p-2 text-slate-600 transition-colors hover:bg-slate-50 hover:text-[#0F172A]"
                 >
                   <Bell className="h-4 w-4" />
                   {unreadCount > 0 && (
@@ -391,7 +411,7 @@ export const AdminLayout: React.FC = () => {
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <Outlet />
         </main>
       </div>

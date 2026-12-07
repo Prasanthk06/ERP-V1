@@ -40,7 +40,8 @@ import validate from "../middleware/validate.middleware.js";
 
 import {
 
-    createInvoiceSchema
+    createInvoiceSchema,
+    publishInvoiceSchema
 
 } from "../validators/invoice.validator.js";
 
@@ -175,6 +176,7 @@ router.post(
 
     "/:id/publish",
 
+    validate(publishInvoiceSchema),
     publishInvoice
 
 );

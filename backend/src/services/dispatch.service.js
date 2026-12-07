@@ -27,6 +27,7 @@ export const sessionOverviewSelect = {
     assignedAt: true,
     escalatedAt: true,
     closedAt: true,
+    closedBy: { select: { id: true, name: true } },
     createdAt: true,
 
     customer: {
@@ -51,7 +52,50 @@ export const sessionOverviewSelect = {
         },
     },
 
+    invoices: {
+        where: {
+            status: {
+                not: "CANCELLED",
+            },
+        },
+        select: {
+            id: true,
+            invoiceNumber: true,
+            status: true,
+            totalAmount: true,
+            currency: true,
+            paidAt: true,
+            createdAt: true,
+        },
+        orderBy: {
+            createdAt: "desc",
+        },
+    },
+
 };
+
+export async function getSupportMetrics(scope = {}, staffId) {
+    const completedScope = staffId
+        ? { OR: [{ closedById: staffId }, { ...scope, closedById: null }] }
+        : {};
+    const [completedProjects, paidInvoices] = await Promise.all([
+        prisma.supportSession.count({ where: { ...completedScope, status: "CLOSED" } }),
+        prisma.invoice.groupBy({
+            by: ["currency"],
+            where: { status: "PAID", supportSession: scope },
+            _sum: { totalAmount: true },
+            orderBy: { currency: "asc" },
+        }),
+    ]);
+
+    return {
+        completedProjects,
+        earnings: paidInvoices.map(invoice => ({
+            currency: invoice.currency,
+            amount: Number(invoice._sum.totalAmount ?? 0),
+        })),
+    };
+}
 
 // ==================== TECHNICIAN ROSTER ====================
 
@@ -60,7 +104,7 @@ export async function getTechnicianRoster(client = prisma) {
     const staff = await client.user.findMany({
 
         where: {
-
+            removedAt: null,
             role: {
                 in: ["AGENT", "SUPER_TECHNICIAN"],
             },
@@ -78,14 +122,28 @@ export async function getTechnicianRoster(client = prisma) {
             lastAssignedAt: true,
             createdAt: true,
 
+            _count: { select: { closedSupport: { where: { status: "CLOSED" } } } },
             assignedSupport: {
 
                 where: {
-                    status: "ACTIVE"
+                    status: {
+                        in: ["ACTIVE", "CLOSED"],
+                    },
                 },
 
                 select: {
-                    id: true
+                    id: true,
+                    status: true,
+                    closedById: true,
+                    invoices: {
+                        where: {
+                            status: "PAID",
+                        },
+                        select: {
+                            totalAmount: true,
+                            currency: true,
+                        },
+                    },
                 },
 
             },
@@ -93,11 +151,24 @@ export async function getTechnicianRoster(client = prisma) {
             escalatedSupport: {
 
                 where: {
-                    status: "ACTIVE"
+                    status: {
+                        in: ["ACTIVE", "CLOSED"],
+                    },
                 },
 
                 select: {
-                    id: true
+                    id: true,
+                    status: true,
+                    closedById: true,
+                    invoices: {
+                        where: {
+                            status: "PAID",
+                        },
+                        select: {
+                            totalAmount: true,
+                            currency: true,
+                        },
+                    },
                 },
 
             },
@@ -113,10 +184,26 @@ export async function getTechnicianRoster(client = prisma) {
 
     return staff.map((member) => {
 
-        const activeCallCount =
+        const ownedSessions =
             member.role === "SUPER_TECHNICIAN"
-                ? member.escalatedSupport.length
-                : member.assignedSupport.length;
+                ? member.escalatedSupport
+                : member.assignedSupport;
+
+        const activeCallCount = ownedSessions.filter(
+            (s) => s.status === "ACTIVE"
+        ).length;
+
+        const completedProjects = member._count.closedSupport + ownedSessions.filter(
+            (s) => s.status === "CLOSED" && !s.closedById
+        ).length;
+
+        const earnings = new Map();
+        for (const session of ownedSessions) {
+            for (const invoice of session.invoices) {
+                const cents = Math.round(Number(invoice.totalAmount) * 100);
+                earnings.set(invoice.currency, (earnings.get(invoice.currency) ?? 0) + cents);
+            }
+        }
 
         let availability = "AVAILABLE";
 
@@ -152,6 +239,10 @@ export async function getTechnicianRoster(client = prisma) {
                 member.maxConcurrentCalls,
 
             activeCallCount,
+
+            completedProjects,
+
+            earnings: Array.from(earnings, ([currency, cents]) => ({ currency, amount: cents / 100 })),
 
             lastAssignedAt:
                 member.lastAssignedAt,
@@ -241,8 +332,9 @@ export async function assignSessionManually({
                     }
 
                     if (
-                        !existing.guestTokenExpiresAt ||
-                        existing.guestTokenExpiresAt <= now
+                        existing.status === "PENDING" &&
+                        (!existing.guestTokenExpiresAt ||
+                        existing.guestTokenExpiresAt <= now)
                     ) {
 
                         throw new ApiError(
@@ -304,19 +396,6 @@ export async function assignSessionManually({
                             throw new ApiError(
                                 404,
                                 "Selected employee is unavailable"
-                            );
-
-                        }
-
-                        if (
-                            existing.status === "ACTIVE" &&
-                            existing.agentId &&
-                            existing.agentId !== employee.id
-                        ) {
-
-                            throw new ApiError(
-                                409,
-                                "Active session reassignment is currently disabled"
                             );
 
                         }
@@ -499,9 +578,9 @@ export async function assignSessionManually({
                                 superTechnicianId:
                                     existing.superTechnicianId,
 
-                                guestTokenExpiresAt: {
-                                    gt: new Date()
-                                }
+                                ...(existing.status === "PENDING"
+                                    ? { guestTokenExpiresAt: { gt: new Date() } }
+                                    : {})
 
                             },
 
@@ -573,6 +652,7 @@ export async function assignSessionManually({
                         session,
 
                         employeeNewlyAssigned,
+                        previousAgentId: existing.agentId,
 
                         superTechnicianNewlyAssigned
 

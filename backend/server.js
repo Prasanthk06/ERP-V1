@@ -42,6 +42,7 @@ const startServer = async () => {
 
         // Initialize Socket.IO
         io = initializeSocket(server);
+        app.set("supportSocket", io);
 
         // Handle server errors
         server.on("error", async (error) => {

@@ -5,9 +5,11 @@ import {
     getTechnicians,
     createStaffAccount,
     updateStaffAccountStatus,
+    deleteStaffAccount,
     assignSupportSession,
     getCustomers,
     getCustomerDetails,
+    updateCustomerRecord,
     getOrders,
     getPayments,
     getOnboardingRecords,
@@ -54,6 +56,11 @@ router.patch(
     updateStaffAccountStatus
 );
 
+router.delete(
+    "/technicians/:id",
+    deleteStaffAccount
+);
+
 // ==================== MANUAL DISPATCH ====================
 
 router.post(
@@ -66,6 +73,8 @@ router.post(
 router.get("/customers", getCustomers);
 
 router.get("/customers/:id", getCustomerDetails);
+
+router.patch("/customers/:id", updateCustomerRecord);
 
 // ==================== ORDERS & PAYMENTS ====================
 

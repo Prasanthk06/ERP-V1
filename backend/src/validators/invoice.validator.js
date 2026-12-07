@@ -1,6 +1,13 @@
 
 import { z } from "zod";
 
+export const publishInvoiceSchema = z.object({
+    expiresIn: z.object({
+        value: z.number().int().min(1).max(365),
+        unit: z.enum(["MINUTES", "HOURS", "DAYS", "MONTHS"]),
+    }).strict().optional(),
+}).strict().default({});
+
 const moneySchema = z.string().regex(
     /^\d{1,10}(\.\d{1,2})?$/,
     "Invalid monetary amount"
@@ -45,12 +52,28 @@ export const createInvoiceSchema = z.object({
 
     discount: moneySchema.default("0"),
 
+    technicalIssue: z.string().trim().max(5000).optional(),
+
+    resolutionSummary: z.string().trim().max(10000).optional(),
+
+    durationValue: z.number().int().min(1).max(365).optional(),
+
+    durationUnit: z.enum(["HOURS", "DAYS", "MONTHS"]).optional(),
+
     notes: z.string()
         .trim()
         .max(5000)
         .optional()
 
 }).strict().superRefine((data, ctx) => {
+
+    if ((data.durationValue === undefined) !== (data.durationUnit === undefined)) {
+        ctx.addIssue({
+            code: "custom",
+            path: [data.durationValue === undefined ? "durationValue" : "durationUnit"],
+            message: "Enter a duration count and unit together",
+        });
+    }
 
     const expectedCurrency =
         data.billingCountry === "US"

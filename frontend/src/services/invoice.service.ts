@@ -14,6 +14,13 @@ export interface InvoiceItemInput {
   unitPrice: string;
 }
 
+export type DurationUnit = 'HOURS' | 'DAYS' | 'MONTHS';
+
+export interface InvoiceExpiry {
+  value: number;
+  unit: 'MINUTES' | DurationUnit;
+}
+
 export interface CreateInvoiceInput {
   supportSessionId: string;
   billingCountry: BillingCountry;
@@ -21,6 +28,10 @@ export interface CreateInvoiceInput {
   items: InvoiceItemInput[];
   taxAmount: string;
   discount: string;
+  technicalIssue?: string;
+  resolutionSummary?: string;
+  durationValue?: number;
+  durationUnit?: DurationUnit;
   notes?: string;
 }
 
@@ -53,6 +64,7 @@ export interface PublishedInvoice {
   invoiceNumber: string;
   invoiceUrl: string;
   publicToken: string;
+  dueDate?: string | null;
   totalAmount: string;
   billingCountry: BillingCountry | null;
   currency: string;
@@ -144,12 +156,13 @@ export const invoiceService = {
   },
 
   async publish(
-    id: string
+    id: string,
+    expiresIn: InvoiceExpiry
   ): Promise<PublishedInvoice> {
 
     const { data } = await apiClient.post<
       ApiResponse<PublishedInvoice>
-    >(`/invoices/${id}/publish`);
+    >(`/invoices/${id}/publish`, { expiresIn });
 
     return data.data;
 

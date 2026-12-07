@@ -6,6 +6,7 @@ import asyncHandler from "../utils/asyncHandler.js";
 import {
     assignSessionManually,
     getTechnicianRoster,
+    getSupportMetrics,
     sessionOverviewSelect,
 } from "../services/dispatch.service.js";
 
@@ -21,9 +22,16 @@ const createStaffSchema = z.object({
         .string()
         .min(12, "Password must be at least 12 characters")
         .refine((val) => Buffer.byteLength(val, "utf8") <= 72, "Password too long"),
-    role: z.enum(["AGENT", "SUPER_TECHNICIAN", "ADMIN"]),
+    role: z.enum(["AGENT", "SUPER_TECHNICIAN"]),
     maxConcurrentCalls: z.number().int().min(1).max(25).optional(),
 });
+
+const updateCustomerSchema = z.object({
+    name: z.string().trim().min(2).max(120).optional(),
+    email: z.string().trim().email().optional(),
+    phone: z.string().trim().min(7).max(25).optional(),
+    company: z.string().trim().max(150).optional(),
+}).strict();
 
 const assignSessionSchema = z.object({
 
@@ -54,6 +62,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
         queue,
         sessions,
         technicians,
+        metrics,
     ] = await Promise.all([
         prisma.customer.count(),
         prisma.order.count(),
@@ -80,6 +89,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
             take: 100,
         }),
         getTechnicianRoster(prisma),
+        getSupportMetrics(),
     ]);
 
     res.status(200).json({
@@ -96,6 +106,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
             queue,
             sessions,
             technicians,
+            metrics,
         },
     });
 });
@@ -111,6 +122,10 @@ export const getTechnicians = asyncHandler(async (req, res) => {
 });
 
 export const createStaffAccount = asyncHandler(async (req, res) => {
+    if (String(req.body?.role ?? "").toUpperCase() === "ADMIN") {
+        throw new ApiError(403, "Administrators cannot create another Admin account.");
+    }
+
     const parsed = createStaffSchema.safeParse(req.body);
     if (!parsed.success) {
         throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid staff details");
@@ -159,7 +174,11 @@ export const updateStaffAccountStatus = asyncHandler(async (req, res) => {
     }
 
     const updated = await prisma.user.update({
-        where: { id: req.params.id },
+        where: {
+            id: req.params.id,
+            removedAt: null,
+            role: { in: ["AGENT", "SUPER_TECHNICIAN"] },
+        },
         data: {
             ...(parsed.data.active !== undefined ? { active: parsed.data.active } : {}),
             ...(parsed.data.maxConcurrentCalls !== undefined
@@ -179,6 +198,46 @@ export const updateStaffAccountStatus = asyncHandler(async (req, res) => {
     res.status(200).json({
         success: true,
         data: updated,
+    });
+});
+
+export const deleteStaffAccount = asyncHandler(async (req, res) => {
+    const { id } = req.params;
+
+    if (req.user?.id === id) {
+        throw new ApiError(400, "You cannot remove your own active administrator account.");
+    }
+
+    const existing = await prisma.user.findUnique({
+        where: { id },
+        select: { id: true, role: true, name: true },
+    });
+
+    if (!existing) {
+        throw new ApiError(404, "Staff account not found");
+    }
+
+    if (!["AGENT", "SUPER_TECHNICIAN"].includes(existing.role)) {
+        throw new ApiError(403, "Only staff accounts can be removed.");
+    }
+
+    await prisma.$transaction(async (tx) => {
+        const removed = await tx.user.updateMany({
+            where: { id, removedAt: null },
+            data: { active: false, removedAt: new Date() },
+        });
+        if (removed.count && existing.role === "SUPER_TECHNICIAN") {
+            await tx.supportSession.updateMany({
+                where: { superTechnicianId: id, status: "ACTIVE" },
+                data: { superTechnicianId: null, escalatedAt: null },
+            });
+        }
+    });
+    req.app.get("supportSocket")?.in(`support-staff:${id}`).disconnectSockets(true);
+
+    res.status(200).json({
+        success: true,
+        message: `${existing.name} removed from staff roster`,
     });
 });
 
@@ -230,6 +289,7 @@ export const assignSupportSession = asyncHandler(
             session,
 
             employeeNewlyAssigned,
+            previousAgentId,
 
             superTechnicianNewlyAssigned
 
@@ -242,6 +302,10 @@ export const assignSupportSession = asyncHandler(
             superTechnicianId
 
         });
+
+        if (employeeNewlyAssigned && previousAgentId) {
+            req.app.get("supportSocket")?.in(`support-staff:${previousAgentId}:${session.id}`).disconnectSockets(true);
+        }
 
         // ==================== SLACK NOTIFICATIONS ====================
 
@@ -433,7 +497,9 @@ export const getCustomers = asyncHandler(async (req, res) => {
         include: {
             orders: { select: { id: true, amount: true, status: true } },
             supportSessions: {
-                select: { id: true, status: true, category: true, createdAt: true },
+                select: {
+                    ...sessionOverviewSelect,
+                },
                 orderBy: { createdAt: "desc" },
             },
         },
@@ -444,12 +510,40 @@ export const getCustomers = asyncHandler(async (req, res) => {
     res.status(200).json({ success: true, data: customers });
 });
 
+export const updateCustomerRecord = asyncHandler(async (req, res) => {
+    const parsed = updateCustomerSchema.safeParse(req.body);
+    if (!parsed.success) {
+        throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid customer fields");
+    }
+
+    const existing = await prisma.customer.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+        throw new ApiError(404, "Customer not found");
+    }
+
+    const updated = await prisma.customer.update({
+        where: { id: req.params.id },
+        data: parsed.data,
+    });
+
+    res.status(200).json({ success: true, message: "Customer updated", data: updated });
+});
+
 export const getCustomerDetails = asyncHandler(async (req, res) => {
     const customer = await prisma.customer.findUnique({
         where: { id: req.params.id },
         include: {
             orders: true,
-            supportSessions: { select: sessionOverviewSelect },
+            supportSessions: {
+                select: {
+                    ...sessionOverviewSelect,
+                    invoices: {
+                        select: { ...sessionOverviewSelect.invoices.select, dueDate: true },
+                        orderBy: { createdAt: "desc" },
+                    },
+                },
+                orderBy: { createdAt: "desc" },
+            },
         },
     });
 

@@ -3,6 +3,7 @@ import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 import {
+    getSupportMetrics,
     sessionOverviewSelect
 } from "../services/dispatch.service.js";
 
@@ -171,6 +172,14 @@ export const getAssignedSessions = asyncHandler(
 
     }
 );
+
+export const getAgentMetrics = asyncHandler(async (req, res) => {
+    const scope = req.user.role === "ADMIN" ? {}
+        : req.user.role === "SUPER_TECHNICIAN" ? { superTechnicianId: req.user.id }
+        : { agentId: req.user.id };
+
+    res.status(200).json({ success: true, data: await getSupportMetrics(scope, req.user.role === "ADMIN" ? undefined : req.user.id) });
+});
 
 // ==================== GET SESSION DETAILS ====================
 
@@ -407,7 +416,8 @@ export const closeSession = asyncHandler(
 
                             status: "CLOSED",
 
-                            closedAt: new Date()
+                            closedAt: new Date(),
+                            closedById: req.user.id
 
                         }
 
@@ -458,3 +468,120 @@ export const closeSession = asyncHandler(
 
     }
 );
+
+// ==================== EDIT CUSTOMER & SESSION RESOLUTION ====================
+
+export const editSessionCustomerAndResolution = asyncHandler(async (req, res) => {
+    const accessWhere = sessionAccessWhere(req.user, req.params.id);
+    const { customerName, customerEmail, customerPhone, issue, diagnosis } = req.body;
+
+    const updated = await prisma.$transaction(async (tx) => {
+        const locked = await tx.supportSession.updateMany({
+            where: accessWhere,
+            data: { updatedAt: new Date() },
+        });
+        if (!locked.count) {
+            throw new ApiError(404, "Support session not found or access denied");
+        }
+
+        const existing = await tx.supportSession.findUniqueOrThrow({
+            where: { id: req.params.id },
+            select: { id: true, customerId: true },
+        });
+
+        const customerPatch = {};
+        if (typeof customerName === "string" && customerName.trim().length >= 2) {
+            customerPatch.name = customerName.trim();
+        }
+        if (typeof customerEmail === "string" && customerEmail.trim().includes("@")) {
+            customerPatch.email = customerEmail.trim().toLowerCase();
+        }
+        if (typeof customerPhone === "string" && customerPhone.trim().length >= 7) {
+            customerPatch.phone = customerPhone.trim();
+        }
+
+        if (Object.keys(customerPatch).length > 0) {
+            await tx.customer.update({
+                where: { id: existing.customerId },
+                data: customerPatch,
+            });
+        }
+
+        const sessionPatch = {};
+        if (typeof issue === "string" && issue.trim().length >= 3) {
+            sessionPatch.issue = issue.trim();
+        }
+        if (typeof diagnosis === "string" && diagnosis.trim().length >= 3) {
+            sessionPatch.diagnosis = diagnosis.trim();
+        }
+
+        if (Object.keys(sessionPatch).length > 0) {
+            await tx.supportSession.update({
+                where: { id: existing.id },
+                data: sessionPatch,
+            });
+        }
+
+        return tx.supportSession.findUnique({
+            where: { id: existing.id },
+            select: sessionOverviewSelect,
+        });
+    });
+
+    res.status(200).json({
+        success: true,
+        message: "Customer and resolution details updated",
+        data: updated,
+    });
+});
+
+// ==================== ROLE-SCOPED CUSTOMERS LIST ====================
+
+export const getAgentCustomers = asyncHandler(async (req, res) => {
+    const sessionWhere =
+        req.user.role === "ADMIN"
+            ? {}
+            : req.user.role === "SUPER_TECHNICIAN"
+              ? { superTechnicianId: req.user.id }
+              : { agentId: req.user.id };
+
+    if (req.params.id) {
+        const customer = await prisma.customer.findFirst({
+            where: { id: req.params.id, supportSessions: { some: sessionWhere } },
+            select: {
+                supportSessions: {
+                    where: sessionWhere,
+                    select: {
+                        ...sessionOverviewSelect,
+                        invoices: {
+                            select: { ...sessionOverviewSelect.invoices.select, dueDate: true },
+                            orderBy: { createdAt: "desc" },
+                        },
+                    },
+                    orderBy: { createdAt: "desc" },
+                },
+            },
+        });
+        if (!customer) throw new ApiError(404, "Customer not found");
+        return res.status(200).json({ success: true, data: customer });
+    }
+
+    const customers = await prisma.customer.findMany({
+        where:
+            req.user.role === "ADMIN"
+                ? undefined
+                : { supportSessions: { some: sessionWhere } },
+        include: {
+            orders: { select: { id: true, amount: true, status: true } },
+            supportSessions: {
+                where: req.user.role === "ADMIN" ? undefined : sessionWhere,
+                select: sessionOverviewSelect,
+                orderBy: { createdAt: "desc" },
+            },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+    });
+
+    res.status(200).json({ success: true, data: customers });
+});

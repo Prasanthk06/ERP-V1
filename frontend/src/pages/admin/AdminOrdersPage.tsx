@@ -141,7 +141,7 @@ export const AdminOrdersPage: React.FC = () => {
       <Modal
         open={Boolean(selectedOrder)}
         onClose={() => setSelectedOrder(null)}
-        variant="drawer"
+        variant="fullscreen"
         title={`Order ${selectedOrder?.orderNumber ?? ''}`}
         description={selectedOrder?.serviceName}
       >
@@ -184,6 +184,12 @@ export const AdminOrdersPage: React.FC = () => {
                   {formatCurrency(selectedOrder.taxAmount, selectedOrder.currency)}
                 </span>
               </div>
+              {Boolean(selectedOrder.discount) && (
+                <div className="flex justify-between text-slate-600">
+                  <span>Discount</span>
+                  <span>{formatCurrency(selectedOrder.discount ?? 0, selectedOrder.currency)}</span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-slate-100 pt-2 font-display text-sm font-bold text-navy-900">
                 <span>Final Payable Amount</span>
                 <span className="tabular-nums">

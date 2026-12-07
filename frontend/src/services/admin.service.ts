@@ -273,67 +273,46 @@ export const adminService = {
       );
     }
 
-    const { queue, sessions } = await fetchAgentWorkspaceSnapshot();
-    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 25));
+    const user = useAppStore.getState().adminUser;
+    const portal = user?.backendRole === 'ADMIN' || user?.role === 'super_admin' ? 'admin' : 'agent';
+    const { data } = await apiClient.get<ApiResponse<Array<{
+        id: string;
+        name: string | null;
+        email: string | null;
+        phone: string | null;
+        company: string | null;
+        customerNumber: number | null;
+        createdAt: string;
+        supportSessions: Array<{ status: string; category: string | null; invoices: BackendInvoiceRecord[] }>;
+      }>>>(`/${portal}/customers`);
 
-    const customerMap = new Map<number, CustomerRecord>();
-    const combined = [...detailed, ...queue];
+    const records: CustomerRecord[] = data.data.map((customer) => {
+      const invoices = customer.supportSessions.flatMap((session) => session.invoices)
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      const latest = invoices[0];
+      const label = customer.customerNumber ? `Customer #${customer.customerNumber}` : 'Customer';
+      const hasHandledCase = customer.supportSessions.some((session) => ['ACTIVE', 'CLOSED'].includes(session.status));
+      return {
+        id: customer.id,
+        fullName: customer.name || label,
+        email: customer.email || '—',
+        phone: customer.phone || '—',
+        companyName: customer.company || label,
+        createdAt: customer.createdAt,
+        totalOrders: invoices.length,
+        totalSpent: invoices.filter((invoice) => invoice.status === 'PAID' && invoice.currency === latest?.currency)
+          .reduce((total, invoice) => total + Number(invoice.totalAmount), 0),
+        currency: latest?.currency || 'USD',
+        onboardingStatus: hasHandledCase ? 'completed' : customer.supportSessions.length ? 'in_progress' : 'not_started',
+        latestPaymentStatus: latest ? mapInvoiceStatusToPaymentStatus(latest.status) : 'order_creation',
+        purchasedServiceIds: [...new Set(customer.supportSessions.flatMap((session) => session.category ? [session.category] : []))],
+      };
+    });
 
-    for (const s of combined) {
-      const num = s.customer.customerNumber;
-      const invoices = 'invoices' in s && Array.isArray(s.invoices) ? s.invoices : [];
-      const spent = invoices
-        .filter((inv) => inv.status === 'PAID')
-        .reduce((acc, inv) => acc + Number(inv.totalAmount), 0);
-      const latestInvoice = invoices[0];
-      const latestPayStatus: PaymentStatus = latestInvoice
-        ? mapInvoiceStatusToPaymentStatus(latestInvoice.status)
-        : s.status === 'CLOSED'
-          ? 'order_creation'
-          : 'payment_pending';
-
-      const prev = customerMap.get(num);
-      if (prev) {
-        prev.totalOrders += invoices.length;
-        prev.totalSpent += spent;
-        if (!prev.purchasedServiceIds.includes(s.category)) {
-          prev.purchasedServiceIds.push(s.category);
-        }
-        if (s.customer.name && prev.fullName.startsWith('Customer #')) {
-          prev.fullName = s.customer.name;
-        }
-        if (s.customer.email && prev.email === '—') {
-          prev.email = s.customer.email;
-        }
-        if (s.customer.phone && prev.phone === '—') {
-          prev.phone = s.customer.phone;
-        }
-      } else {
-        customerMap.set(num, {
-          id: s.customer.id ?? `cust-${num}`,
-          fullName: s.customer.name || `Customer #${num}`,
-          email: s.customer.email || '—',
-          phone: s.customer.phone || '—',
-          companyName: `Customer #${num} (${s.category})`,
-          createdAt: s.createdAt,
-          totalOrders: invoices.length,
-          totalSpent: spent,
-          currency: latestInvoice?.currency || 'USD',
-          onboardingStatus: 'completed',
-          latestPaymentStatus: latestPayStatus,
-          purchasedServiceIds: [s.category],
-        });
-      }
-    }
-
-    return paginateAndFilter(
-      Array.from(customerMap.values()),
-      params,
-      (c, q) =>
-        c.fullName.toLowerCase().includes(q) ||
-        c.email.toLowerCase().includes(q) ||
-        c.companyName.toLowerCase().includes(q),
-      (c) => c.onboardingStatus
+    return paginateAndFilter(records, params,
+      (customer, search) => [customer.fullName, customer.email, customer.companyName, customer.phone]
+        .some((value) => value.toLowerCase().includes(search)),
+      (customer) => customer.onboardingStatus
     );
   },
 
@@ -367,6 +346,7 @@ export const adminService = {
         serviceName: `${s.category} Technical Support`,
         subtotal: Number(inv.subtotal),
         taxAmount: Number(inv.taxAmount),
+        discount: Number(inv.discount ?? 0),
         finalPayableAmount: Number(inv.totalAmount),
         currency: inv.currency,
         paymentProvider: inv.paymentUrl ? 'paypal' : 'unconfirmed',

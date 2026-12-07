@@ -4,7 +4,8 @@ import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 import {
-    hashInvoiceToken
+    hashInvoiceToken,
+    isInvoiceLinkExpired
 } from "../services/invoice.service.js";
 
 import {
@@ -73,6 +74,10 @@ async function findPublicInvoice(token) {
         )
     ) {
         throw new ApiError(404, "Invoice unavailable");
+    }
+
+    if (invoice.status !== "PAID" && isInvoiceLinkExpired(invoice)) {
+        throw new ApiError(410, "This invoice payment link has expired.");
     }
 
     return invoice;

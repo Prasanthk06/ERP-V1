@@ -698,8 +698,10 @@ export const InvoicePage: React.FC = () => {
 
   const isPaid = invoice.status === 'PAID';
 
+  const linkExpired = Boolean(invoice.dueDate && Date.parse(invoice.dueDate) <= Date.now());
   const canPay =
     invoice.paymentAvailable &&
+    !linkExpired &&
     ['SENT', 'PROCESSING'].includes(invoice.status);
 
   const billingCountry =
@@ -1488,6 +1490,11 @@ export const InvoicePage: React.FC = () => {
 
                   {/* DYNAMIC PAYPAL CHECKOUT */}
 
+                  {linkExpired && !isPaid && ['SENT', 'PROCESSING'].includes(invoice.status) && (
+                    <p role="status" className="mb-3 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">
+                      This payment link expired on {new Date(invoice.dueDate!).toLocaleString()}.
+                    </p>
+                  )}
                   {canPay ? (
 
                     <>

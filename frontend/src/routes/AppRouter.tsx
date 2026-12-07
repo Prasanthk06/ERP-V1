@@ -30,6 +30,9 @@ const AdminCustomersPage = lazy(() =>
 const AdminServicesPage = lazy(() =>
   import('@/pages/admin/AdminServicesPage').then((m) => ({ default: m.AdminServicesPage }))
 );
+const AdminEmployeesPage = lazy(() =>
+  import('@/pages/admin/AdminEmployeesPage').then((m) => ({ default: m.AdminEmployeesPage }))
+);
 const AdminOrdersPage = lazy(() =>
   import('@/pages/admin/AdminOrdersPage').then((m) => ({ default: m.AdminOrdersPage }))
 );
@@ -70,8 +73,12 @@ export const AppRouter: React.FC = () => {
           <Route element={<AdminLayout />}>
             <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
             <Route path="/employee/dashboard" element={<AdminDashboardPage />} />
+            <Route element={<ProtectedAdminRoute allowedRoles={['AGENT']} />}>
+              <Route path="/employee/customers" element={<AdminCustomersPage />} />
+            </Route>
             <Route path="/technician/dashboard" element={<Navigate to="/employee/dashboard" replace />} />
             <Route path="/super-tech/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/super-tech/customers" element={<AdminCustomersPage />} />
             <Route path="/admin/conversations" element={<AdminConversationsPage />} />
 
             {/* Admin-Only Complete Platform Access */}
@@ -79,6 +86,7 @@ export const AppRouter: React.FC = () => {
               <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
               <Route path="/admin/customers" element={<AdminCustomersPage />} />
               <Route path="/admin/services" element={<AdminServicesPage />} />
+              <Route path="/admin/employees" element={<AdminEmployeesPage />} />
               <Route path="/admin/orders" element={<AdminOrdersPage />} />
               <Route path="/admin/payments" element={<AdminPaymentsPage />} />
               <Route path="/admin/onboarding" element={<AdminOnboardingPage />} />

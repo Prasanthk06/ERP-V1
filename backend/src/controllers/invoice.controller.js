@@ -12,6 +12,8 @@ import {
     calculateInvoice,
     generateInvoiceNumber,
     generateInvoiceToken,
+    getInvoiceDueDate,
+    isInvoiceLinkExpired,
     hashInvoiceToken
 } from "../services/invoice.service.js";
 
@@ -27,6 +29,10 @@ export const createInvoice = asyncHandler(
             items,
             taxAmount,
             discount,
+            technicalIssue,
+            resolutionSummary,
+            durationValue,
+            durationUnit,
             notes
             } = req.body;
 
@@ -74,26 +80,74 @@ export const createInvoice = asyncHandler(
                         }
                     });
 
-                if (!session.diagnosis?.trim()) {
+                const resolvedDiagnosis =
+                    (resolutionSummary && resolutionSummary.trim()) ||
+                    session.diagnosis?.trim() ||
+                    "";
+
+                if (!resolvedDiagnosis) {
                     throw new ApiError(
                         400,
                         "Record technical diagnosis first"
                     );
                 }
 
+                if (
+                    (technicalIssue && technicalIssue.trim()) ||
+                    (resolutionSummary && resolutionSummary.trim())
+                ) {
+                    await tx.supportSession.update({
+                        where: { id: supportSessionId },
+                        data: {
+                            ...(technicalIssue?.trim()
+                                ? { issue: technicalIssue.trim() }
+                                : {}),
+                            ...(resolutionSummary?.trim()
+                                ? { diagnosis: resolutionSummary.trim() }
+                                : {}),
+                        },
+                    });
+                }
+
+                const unitLabels = {
+                    HOURS: "Hour(s)",
+                    DAYS: "Day(s)",
+                    MONTHS: "Month(s)",
+                };
+
+                const durationLine =
+                    durationValue && durationUnit
+                        ? `Service Duration: ${durationValue} ${unitLabels[durationUnit] || durationUnit}`
+                        : null;
+
+                const issueLine = technicalIssue?.trim()
+                    ? `Technical Issue: ${technicalIssue.trim()}`
+                    : null;
+
+                const solutionLine = resolutionSummary?.trim()
+                    ? `Resolution: ${resolutionSummary.trim()}`
+                    : null;
+
+                const combinedNotes = [
+                    durationLine,
+                    issueLine,
+                    solutionLine,
+                    notes?.trim() || null,
+                ]
+                    .filter(Boolean)
+                    .join("\n");
+
                 const existing = await tx.invoice.findFirst({
                     where: {
                         supportSessionId,
-                        status: {
-                            not: "CANCELLED"
-                        }
+                        status: "DRAFT"
                     }
                 });
 
                 if (existing) {
                     throw new ApiError(
                         409,
-                        "Invoice already exists for this session"
+                        "Resume the existing draft invoice for this case"
                     );
                 }
 
@@ -122,7 +176,7 @@ export const createInvoice = asyncHandler(
                         totalAmount:
                             calculated.totalAmount,
 
-                        notes,
+                        notes: combinedNotes || notes,
 
                         status: "DRAFT",
 
@@ -317,6 +371,8 @@ export const publishInvoice = asyncHandler(
 
         // ==================== PUBLISH INVOICE ====================
 
+        const sentAt = new Date();
+        const dueDate = req.body?.expiresIn ? getInvoiceDueDate(req.body.expiresIn, sentAt) : invoice.dueDate;
         const updated = await prisma.invoice.updateMany({
 
             where: {
@@ -329,7 +385,8 @@ export const publishInvoice = asyncHandler(
             data: {
                 publicTokenHash: tokenHash,
                 status: "SENT",
-                sentAt: new Date()
+                sentAt,
+                dueDate
             }
 
         });
@@ -428,6 +485,7 @@ export const publishInvoice = asyncHandler(
                 invoiceNumber: invoice.invoiceNumber,
 
                 invoiceUrl,
+                dueDate,
 
                 publicToken: token,
 
@@ -554,6 +612,7 @@ export const getPublicInvoice = asyncHandler(
 
             const paymentAvailable =
             ["SENT", "PROCESSING"].includes(invoice.status) &&
+            !isInvoiceLinkExpired(invoice) &&
             supportedBillingRegion &&
             paypalConfigured &&
             invoice.totalAmount.gt(0);

@@ -9,9 +9,13 @@ import type { CorporateService } from '@/types/domain.types';
 
 interface FooterProps {
   services?: CorporateService[];
+  imagelessBrand?: boolean;
 }
 
-export const Footer: React.FC<FooterProps> = ({ services = [] }) => {
+export const Footer: React.FC<FooterProps> = ({
+  services = [],
+  imagelessBrand = false,
+}) => {
   const [activeLegalDoc, setActiveLegalDoc] = useState<LegalDocumentConfig['id'] | null>(null);
 
   return (
@@ -19,7 +23,7 @@ export const Footer: React.FC<FooterProps> = ({ services = [] }) => {
       <div className="mx-auto max-w-container px-4 py-16 sm:px-6 lg:px-8">
         <div className="grid gap-12 lg:grid-cols-12">
           <div className="lg:col-span-4 space-y-5">
-            <BrandLogo variant="light" />
+            <BrandLogo variant="light" imageless={imagelessBrand} />
             <p className="max-w-sm text-sm leading-relaxed text-slate-400">
               {siteConfig.companyName} delivers structured corporate advisory, compliant client
               onboarding, and dedicated operational delivery with transparent governance.

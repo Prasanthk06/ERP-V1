@@ -1,6 +1,6 @@
 export const HERO_CONFIG = {
   brand: {
-    name: 'Lin & S Corporation',
+    name: 'Novaline Labs',
     year: '© 2026',
     eyebrow: 'DISRUPTIVE. DIGITAL. DIFFERENT.',
     infoLines: [

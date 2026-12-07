@@ -208,3 +208,99 @@ export const verifyInvoiceCapture = (
     return capture;
 
 };
+
+
+// ==================== VERIFY CARD BILLING COUNTRY ====================
+
+
+// ==================== VERIFY CARD BILLING COUNTRY ====================
+
+// ==================== VERIFY CARD BILLING COUNTRY ====================
+
+export const verifyCardBillingCountry = (
+    order,
+    invoice
+) => {
+
+    const card = order.payment_source?.card;
+
+    if (!card) {
+        throw new ApiError(
+            403,
+            "Unable to verify card payment source"
+        );
+    }
+
+    // Always validate the invoice country and currency.
+
+    validatePaymentRegion(
+        invoice.billingCountry,
+        invoice.currency
+    );
+
+    const billingCountry =
+        card.billing_address?.country_code
+            ?.trim()
+            .toUpperCase() || null;
+
+    const issuingCountry =
+        card.bin_details?.bin_country_code
+            ?.trim()
+            .toUpperCase() || null;
+
+    console.log("[CARD COUNTRY VERIFICATION]", {
+        orderStatus: order.status,
+        billingCountry,
+        issuingCountry,
+        invoiceCountry: invoice.billingCountry,
+        currency: invoice.currency
+    });
+
+    // If PayPal provides a billing country,
+    // it must match the invoice.
+
+    if (billingCountry) {
+
+        validatePaymentRegion(
+            billingCountry,
+            invoice.currency
+        );
+
+        if (
+            billingCountry !== invoice.billingCountry
+        ) {
+            throw new ApiError(
+                403,
+                "Card billing country does not match invoice billing country"
+            );
+        }
+
+        return billingCountry;
+
+    }
+
+    // Permit missing billing information ONLY
+    // during sandbox integration testing.
+    // Never treat the invoice country as verified.
+
+    if (
+        process.env.PAYPAL_MODE === "sandbox" &&
+        process.env.PAYPAL_BASE_URL ===
+            "https://api-m.sandbox.paypal.com" &&
+        process.env.PAYPAL_ALLOW_UNVERIFIED_CARD_BILLING === "true"
+    ) {
+
+        console.warn(
+            "[SANDBOX] Card billing country was not returned by PayPal."
+        );
+
+        return null;
+
+    }
+
+    throw new ApiError(
+        403,
+        "Card billing country unavailable"
+    );
+
+};

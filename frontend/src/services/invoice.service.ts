@@ -201,4 +201,64 @@ export const invoiceService = {
 
   },
 
+
+  // ==================== CARD CLIENT TOKEN ====================
+
+  async getCardClientToken(
+    token: string
+  ): Promise<PayPalCardClientToken> {
+
+    const { data } = await apiClient.post<
+      ApiResponse<PayPalCardClientToken>
+    >(
+      `/invoices/public/${encodeURIComponent(token)}/card/client-token`,
+      {}
+    );
+
+    return data.data;
+
+  },
+
+  // ==================== CREATE CARD CHECKOUT ====================
+
+  async createCardCheckout(
+    token: string
+  ): Promise<PayPalCheckout> {
+
+    const { data } = await apiClient.post<
+      ApiResponse<PayPalCheckout>
+    >(
+      `/invoices/public/${encodeURIComponent(token)}/card/create`,
+      {}
+    );
+
+    return data.data;
+
+  },
+
+  // ==================== CAPTURE CARD PAYMENT ====================
+
+  async captureCardPayment(
+    token: string
+  ): Promise<PayPalCaptureResult> {
+
+    const { data } = await apiClient.post<
+      ApiResponse<PayPalCaptureResult>
+    >(
+      `/invoices/public/${encodeURIComponent(token)}/card/capture`,
+      {}
+    );
+
+    return data.data;
+
+  },
+
+
 };
+
+export interface PayPalCardClientToken {
+  clientToken: string;
+  expiresIn: number;
+  currency: BillingCurrency;
+  billingCountry: BillingCountry;
+}

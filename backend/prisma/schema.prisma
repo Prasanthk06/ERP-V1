@@ -76,6 +76,11 @@ enum BillingCountry {
   CA
 }
 
+enum InvoicePaymentMethod {
+  PAYPAL_WALLET
+  CREDIT_DEBIT_CARD
+}
+
 // ==================== USERS ====================
 
 model User {
@@ -357,13 +362,12 @@ model InvoiceItem {
   @@index([invoiceId])
 }
 
-// ==================== INVOICE PAYMENTS ====================
-
 model InvoicePayment {
   id        String @id @default(uuid())
   invoiceId String
 
-  provider String @default("PAYPAL")
+  provider      String               @default("PAYPAL")
+  paymentMethod InvoicePaymentMethod @default(PAYPAL_WALLET)
 
   paypalOrderId String? @unique
   captureId     String? @unique
@@ -378,6 +382,13 @@ model InvoicePayment {
 
   billingCountry BillingCountry
   payerCountry   String?
+
+  // Card-specific information
+  cardBrand            String?
+  cardLastDigits       String?
+  cardBillingCountry   String?
+  liabilityShift       String?
+  authenticationStatus String?
 
   status PaymentStatus @default(CREATED)
 

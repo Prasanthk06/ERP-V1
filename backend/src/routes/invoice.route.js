@@ -3,26 +3,45 @@ import express from "express";
 import rateLimit from "express-rate-limit";
 
 import {
+
     createInvoice,
+
     getInvoiceById,
+
     publishInvoice,
+
     getPublicInvoice
+
 } from "../controllers/invoice.controller.js";
 
 import {
+
     createInvoicePayment,
-    captureInvoicePayment
+
+    captureInvoicePayment,
+
+    getInvoiceCardClientToken,
+
+    createInvoiceCardPayment,
+
+    captureInvoiceCardPayment
+
 } from "../controllers/invoice-payment.controller.js";
 
 import {
+
     authenticate,
+
     authorize
+
 } from "../middleware/auth.middleware.js";
 
 import validate from "../middleware/validate.middleware.js";
 
 import {
+
     createInvoiceSchema
+
 } from "../validators/invoice.validator.js";
 
 const router = express.Router();
@@ -40,8 +59,12 @@ const paymentLimiter = rateLimit({
     legacyHeaders: false,
 
     message: {
+
         success: false,
-        message: "Too many payment requests. Please retry later."
+
+        message:
+            "Too many payment requests. Please retry later."
+
     }
 
 });
@@ -49,51 +72,111 @@ const paymentLimiter = rateLimit({
 // ==================== CUSTOMER PUBLIC INVOICE ====================
 
 router.get(
+
     "/public/:token",
+
     getPublicInvoice
+
 );
 
-// ==================== PAYPAL CHECKOUT ====================
+// ==================== PAYPAL WALLET CHECKOUT ====================
 
 router.post(
+
     "/public/:token/paypal/create",
+
     paymentLimiter,
+
     createInvoicePayment
+
 );
 
 router.post(
+
     "/public/:token/paypal/capture",
+
     paymentLimiter,
+
     captureInvoicePayment
+
+);
+
+// ==================== ADVANCED CARD CHECKOUT ====================
+
+router.post(
+
+    "/public/:token/card/client-token",
+
+    paymentLimiter,
+
+    getInvoiceCardClientToken
+
+);
+
+router.post(
+
+    "/public/:token/card/create",
+
+    paymentLimiter,
+
+    createInvoiceCardPayment
+
+);
+
+router.post(
+
+    "/public/:token/card/capture",
+
+    paymentLimiter,
+
+    captureInvoiceCardPayment
+
 );
 
 // ==================== EMPLOYEE AUTHENTICATION ====================
 
 router.use(
+
     authenticate,
-    authorize("AGENT", "SUPER_TECHNICIAN", "ADMIN")
+
+    authorize(
+        "AGENT",
+        "SUPER_TECHNICIAN",
+        "ADMIN"
+    )
+
 );
 
 // ==================== CREATE INVOICE ====================
 
 router.post(
+
     "/",
+
     validate(createInvoiceSchema),
+
     createInvoice
+
 );
 
 // ==================== GET INVOICE DETAILS ====================
 
 router.get(
+
     "/:id",
+
     getInvoiceById
+
 );
 
 // ==================== PUBLISH INVOICE ====================
 
 router.post(
+
     "/:id/publish",
+
     publishInvoice
+
 );
 
 export default router;

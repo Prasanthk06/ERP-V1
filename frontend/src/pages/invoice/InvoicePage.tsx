@@ -34,6 +34,10 @@ import type {
 
 import { cn } from '@/utils/cn';
 
+import {
+  PayPalCardCheckout
+} from '@/components/payment/PayPalCardCheckout';
+
 // ==================== PAYMENT STATUS ====================
 
 function getStatusMeta(
@@ -196,6 +200,7 @@ export const InvoicePage: React.FC = () => {
 
   const captureRequestRef = useRef<{
     token: string;
+    method: 'card' | 'wallet';
     promise: Promise<PayPalCaptureResult>;
   } | null>(null);
 
@@ -234,11 +239,13 @@ export const InvoicePage: React.FC = () => {
           window.location.search
         );
 
+        const cardPaymentResult = params.get('cardPayment');
+
         const paymentResult = params.get('payment');
 
         // ==================== CANCELLED CHECKOUT ====================
 
-        if (paymentResult === 'cancelled') {
+        if (paymentResult === 'cancelled' || cardPaymentResult === 'cancelled') {
           setPaymentState('cancelled');
           return;
         }
@@ -246,7 +253,10 @@ export const InvoicePage: React.FC = () => {
         // ==================== AUTOMATIC CAPTURE ====================
 
         if (
-          paymentResult === 'approved' &&
+          (
+            paymentResult === 'approved' ||
+            cardPaymentResult === 'returned'
+          ) &&
           result.status === 'PROCESSING' &&
           result.paymentAvailable
         ) {
@@ -255,19 +265,33 @@ export const InvoicePage: React.FC = () => {
           busyRef.current = true;
 
           try {
+            const method =
+              cardPaymentResult === 'returned'
+                ? 'card'
+                : 'wallet';
+
             if (
               !captureRequestRef.current ||
-              captureRequestRef.current.token !== token
+              captureRequestRef.current.token !== token ||
+              captureRequestRef.current.method !== method
             ) {
               captureRequestRef.current = {
                 token,
+                method,
                 promise:
-                  invoiceService.capturePayPalPayment(token),
+                  method === 'card'
+                    ? invoiceService.captureCardPayment(token)
+                    : invoiceService.capturePayPalPayment(token),
               };
             }
 
-            const capture =
-              await captureRequestRef.current.promise;
+            const request = captureRequestRef.current;
+
+            const capture = await request.promise.finally(() => {
+              if (captureRequestRef.current === request) {
+                captureRequestRef.current = null;
+              }
+            });
 
             const refreshed =
               await invoiceService.getPublic(token);
@@ -500,6 +524,110 @@ export const InvoicePage: React.FC = () => {
       setPaymentBusy(false);
     }
   }
+
+
+  // ==================== PROCESS CARD PAYMENT ====================
+
+  async function runCardPayment(
+
+    action: () => Promise<PayPalCaptureResult>
+
+  ) {
+
+    if (
+      !token ||
+      !invoice ||
+      busyRef.current ||
+      !invoice.paymentAvailable ||
+      !['SENT', 'PROCESSING'].includes(invoice.status)
+    ) {
+
+      return;
+
+    }
+
+    busyRef.current = true;
+
+    setPaymentBusy(true);
+
+    setPaymentState('verifying');
+
+    setPaymentError(null);
+
+    try {
+
+      const capture = await action();
+
+      const refreshed =
+        await invoiceService.getPublic(token);
+
+      setInvoice(refreshed);
+
+      if (refreshed.status === 'PAID') {
+
+        setPaymentState('completed');
+
+        toast.success(
+          'Payment completed successfully.'
+        );
+
+      } else if (
+
+        capture.invoiceStatus === 'PROCESSING'
+
+      ) {
+
+        setPaymentState('pending');
+
+      } else {
+
+        setPaymentState('failed');
+
+        setPaymentError(
+          'Card payment could not be confirmed.'
+        );
+
+      }
+
+    } catch (err) {
+
+      setPaymentState('failed');
+
+      setPaymentError(
+        getErrorMessage(err)
+      );
+
+      try {
+
+        const refreshed =
+          await invoiceService.getPublic(token);
+
+        setInvoice(refreshed);
+
+        if (refreshed.status === 'PAID') {
+
+          setPaymentState('completed');
+
+          setPaymentError(null);
+
+        }
+
+      } catch {
+
+        // Preserve the existing invoice.
+
+      }
+
+    } finally {
+
+      busyRef.current = false;
+
+      setPaymentBusy(false);
+
+    }
+
+  }
+
 
   // ==================== LOADING ====================
 
@@ -1263,7 +1391,7 @@ export const InvoicePage: React.FC = () => {
           <div className="rounded-md border border-slate-300 bg-white p-5 shadow-card">
 
             <h2 className="font-display text-sm font-bold text-navy-900">
-              PayPal payment status
+              Secure Payment
             </h2>
 
             <div
@@ -1387,6 +1515,60 @@ export const InvoicePage: React.FC = () => {
 
                       </button>
 
+
+                      {/* ADVANCED CARD PAYMENT */}
+
+                      {import.meta.env.VITE_PAYPAL_CARD_ENABLED === 'true' &&
+                        token &&
+                        invoice.billingCountry && (
+
+                        <>
+
+                          <div className="flex items-center gap-3 py-2">
+
+                            <div className="h-px flex-1 bg-slate-200" />
+
+                            <span className="text-[10px] font-semibold tracking-wider text-slate-500">
+
+                              OR PAY BY CARD
+
+                            </span>
+
+                            <div className="h-px flex-1 bg-slate-200" />
+
+                          </div>
+
+                          <PayPalCardCheckout
+
+                            key={token}
+
+                            token={token}
+
+                            amountLabel={
+                              money(invoice.totalAmount)
+                            }
+
+                            currency={invoice.currency}
+
+                            billingCountry={
+                              invoice.billingCountry
+                            }
+
+                            disabled={paymentBusy}
+
+                            processing={
+                              invoice.status === 'PROCESSING'
+                            }
+
+                            runPayment={runCardPayment}
+
+                          />
+
+                        </>
+
+                      )}
+
+
                       {/* MANUAL RECONCILIATION */}
 
                       {invoice.status === 'PROCESSING' && (
@@ -1404,7 +1586,7 @@ export const InvoicePage: React.FC = () => {
                             )}
                           />
 
-                          Verify Payment Status
+                          Verify PayPal Wallet Payment
 
                         </button>
                       )}

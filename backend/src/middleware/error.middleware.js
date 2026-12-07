@@ -32,4 +32,11 @@ export const errorHandler = (err, req, res, next) => {
     success: false,
     message
   });
+
+  console.error("[BACKEND ERROR]", {
+    name: err.name,
+    message: err.message,
+    code: err.code,
+    stack: err.stack
+});
 };

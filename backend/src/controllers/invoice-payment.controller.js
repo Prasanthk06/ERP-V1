@@ -13,14 +13,17 @@ import {
 
 import {
     createInvoicePayPalOrder,
+    createInvoiceCardOrder,
     getInvoicePayPalOrder,
-    captureInvoicePayPalOrder
+    captureInvoicePayPalOrder,
+    getPayPalBrowserClientToken
 } from "../services/paypal.service.js";
 
 import {
     verifyInvoiceOrder,
     verifyPayerCountry,
-    verifyInvoiceCapture
+    verifyInvoiceCapture,
+    verifyCardBillingCountry
 } from "../services/invoice-payment.service.js";
 
 import {
@@ -111,12 +114,10 @@ function getApprovalUrl(order) {
     );
 
     if (!link?.href) {
-
         throw new ApiError(
             409,
             "PayPal checkout URL unavailable"
         );
-
     }
 
     const url = new URL(link.href);
@@ -140,9 +141,60 @@ function getApprovalUrl(order) {
 
 }
 
-// ==================== CREATE PAYPAL CHECKOUT ====================
+// ==================== CARD CLIENT TOKEN ====================
 
-export const createInvoicePayment = asyncHandler(
+export const getInvoiceCardClientToken = asyncHandler(
+    async (req, res) => {
+
+        requireSandbox();
+
+        res.set("Cache-Control", "no-store");
+        res.set("Referrer-Policy", "no-referrer");
+
+        const invoice = await findPublicInvoice(
+            req.params.token
+        );
+
+        if (
+            !["SENT", "PROCESSING"].includes(invoice.status)
+        ) {
+            throw new ApiError(
+                409,
+                "Invoice is no longer payable"
+            );
+        }
+
+        validatePaymentRegion(
+            invoice.billingCountry,
+            invoice.currency
+        );
+
+        if (invoice.totalAmount.lte(0)) {
+            throw new ApiError(
+                400,
+                "Invalid invoice total"
+            );
+        }
+
+        const result =
+            await getPayPalBrowserClientToken();
+
+        return res.status(200).json({
+            success: true,
+            data: {
+                clientToken: result.clientToken,
+                expiresIn: result.expiresIn,
+                currency: invoice.currency,
+                billingCountry: invoice.billingCountry
+            }
+        });
+
+    }
+);
+
+// ==================== CREATE PAYMENT CHECKOUT ====================
+
+const createPaymentHandler = (paymentMethod) => asyncHandler(
     async (req, res) => {
 
         requireSandbox();
@@ -167,12 +219,10 @@ export const createInvoicePayment = asyncHandler(
         );
 
         if (invoice.totalAmount.lte(0)) {
-
             throw new ApiError(
                 400,
                 "Invalid invoice total"
             );
-
         }
 
         // Serialize payment creation for this invoice.
@@ -209,15 +259,28 @@ export const createInvoicePayment = asyncHandler(
                         }
                     });
 
+                // Reuse the existing payment attempt.
+
                 if (existing) {
 
                     if (
-                        ["FAILED", "REFUNDED", "COMPLETED"]
-                            .includes(existing.status)
+                        existing.provider !== "PAYPAL" ||
+                        existing.paymentMethod !== paymentMethod
                     ) {
                         throw new ApiError(
                             409,
-                            "Existing payment requires review"
+                            "Another payment method is already in progress."
+                        );
+                    }
+
+                    if (
+                        !["CREATED", "PENDING"].includes(
+                            existing.status
+                        )
+                    ) {
+                        throw new ApiError(
+                            409,
+                            "Payment attempt requires reconciliation."
                         );
                     }
 
@@ -225,19 +288,16 @@ export const createInvoicePayment = asyncHandler(
 
                 }
 
+                // Create a new attempt only when none exists.
+
                 return tx.invoicePayment.create({
                     data: {
                         invoiceId: invoice.id,
-
                         provider: "PAYPAL",
-
+                        paymentMethod,
                         amount: invoice.totalAmount,
-
                         currency: invoice.currency,
-
-                        billingCountry:
-                            invoice.billingCountry,
-
+                        billingCountry: invoice.billingCountry,
                         status: "CREATED"
                     }
                 });
@@ -247,6 +307,8 @@ export const createInvoicePayment = asyncHandler(
 
         let paypalOrderId = payment.paypalOrderId;
         let approvalUrl = payment.approvalUrl;
+
+        // ==================== EXISTING PAYPAL ORDER ====================
 
         if (paypalOrderId) {
 
@@ -260,12 +322,13 @@ export const createInvoicePayment = asyncHandler(
                 payment
             );
 
-            // An approved or completed order should
-            // be reconciled, not recreated.
+            // An approved or completed order should be
+            // reconciled rather than recreated.
 
             if (
-                ["APPROVED", "COMPLETED"]
-                    .includes(existingOrder.status)
+                ["APPROVED", "COMPLETED"].includes(
+                    existingOrder.status
+                )
             ) {
                 return res.status(200).json({
                     success: true,
@@ -277,47 +340,66 @@ export const createInvoicePayment = asyncHandler(
                 });
             }
 
-            approvalUrl = getApprovalUrl(existingOrder);
+            if (paymentMethod === "CREDIT_DEBIT_CARD") {
+
+                if (
+                    payment.status !== "CREATED" ||
+                    existingOrder.status !== "CREATED"
+                ) {
+                    throw new ApiError(
+                        409,
+                        "Card payment requires verification before retrying"
+                    );
+                }
+
+                approvalUrl = null;
+
+            } else {
+
+                approvalUrl = getApprovalUrl(existingOrder);
+
+            }
 
         } else {
 
-            // Restrict automatic creation retries to a
-            // conservative window. Older uncertain attempts
-            // require manual reconciliation.
+            // ==================== CREATE NEW PAYPAL ORDER ====================
 
-            const age = Date.now() -
-                payment.createdAt.getTime();
+            // Older uncertain attempts must be reconciled.
+
+            const age =
+                Date.now() - payment.createdAt.getTime();
 
             if (age > 30 * 60 * 1000) {
-
                 throw new ApiError(
                     409,
                     "Payment attempt requires reconciliation"
                 );
-
             }
 
             const order = await callPayPal(
-                () => createInvoicePayPalOrder(
-                    invoice,
-                    payment,
-                    token
-                )
+                () => paymentMethod === "CREDIT_DEBIT_CARD"
+                    ? createInvoiceCardOrder(
+                        invoice,
+                        payment,
+                        token
+                    )
+                    : createInvoicePayPalOrder(
+                        invoice,
+                        payment,
+                        token
+                    )
             );
 
             if (!order.id) {
-
                 throw new ApiError(
                     502,
                     "PayPal order ID unavailable"
                 );
-
             }
 
             paypalOrderId = order.id;
 
-            // Save the order reference before returning
-            // the checkout URL.
+            // Save the PayPal order before returning checkout.
 
             await prisma.invoicePayment.updateMany({
                 where: {
@@ -338,15 +420,16 @@ export const createInvoicePayment = asyncHandler(
                 });
 
             if (stored?.paypalOrderId !== paypalOrderId) {
-
                 throw new ApiError(
                     409,
                     "Payment order requires reconciliation"
                 );
-
             }
 
-            approvalUrl = getApprovalUrl(order);
+            approvalUrl =
+                paymentMethod === "CREDIT_DEBIT_CARD"
+                    ? null
+                    : getApprovalUrl(order);
 
         }
 
@@ -361,27 +444,28 @@ export const createInvoicePayment = asyncHandler(
         });
 
         return res.status(200).json({
-
             success: true,
-
             data: {
-
                 paypalOrderId,
-
                 approvalUrl,
-
                 requiresCapture: false
-
             }
-
         });
 
     }
 );
 
-// ==================== CAPTURE PAYPAL PAYMENT ====================
+// ==================== CHECKOUT HANDLERS ====================
 
-export const captureInvoicePayment = asyncHandler(
+export const createInvoicePayment =
+    createPaymentHandler("PAYPAL_WALLET");
+
+export const createInvoiceCardPayment =
+    createPaymentHandler("CREDIT_DEBIT_CARD");
+
+// ==================== CAPTURE PAYMENT ====================
+
+const capturePaymentHandler = (paymentMethod) => asyncHandler(
     async (req, res) => {
 
         requireSandbox();
@@ -392,6 +476,8 @@ export const captureInvoicePayment = asyncHandler(
         const invoice = await findPublicInvoice(
             req.params.token
         );
+
+        // ==================== ALREADY PAID ====================
 
         if (invoice.status === "PAID") {
 
@@ -411,19 +497,18 @@ export const captureInvoicePayment = asyncHandler(
         );
 
         if (invoice.status !== "PROCESSING") {
-
             throw new ApiError(
                 409,
                 "No active invoice payment"
             );
-
         }
+
+        // ==================== FIND PAYMENT ====================
 
         const payment =
             await prisma.invoicePayment.findFirst({
                 where: {
                     invoiceId: invoice.id,
-
                     status: {
                         in: ["CREATED", "PENDING"]
                     }
@@ -434,16 +519,20 @@ export const captureInvoicePayment = asyncHandler(
             });
 
         if (!payment?.paypalOrderId) {
-
             throw new ApiError(
                 409,
                 "PayPal order unavailable"
             );
-
         }
 
-        // Use the PayPal order stored on our server.
-        // Never trust a customer-supplied order ID.
+        if (payment.paymentMethod !== paymentMethod) {
+            throw new ApiError(
+                409,
+                "Payment method does not match the existing payment attempt"
+            );
+        }
+
+        // Never trust a customer-supplied PayPal order ID.
 
         let order = await callPayPal(
             () => getInvoicePayPalOrder(
@@ -457,9 +546,57 @@ export const captureInvoicePayment = asyncHandler(
             payment
         );
 
+        // ==================== PAYPAL DIAGNOSTICS ====================
+
+        // Temporary sandbox diagnostics.
+        // Do not log access tokens or card information.
+
+        console.log("[PAYPAL ORDER STATUS]", {
+
+            status: order.status,
+
+            paymentMethod: payment.paymentMethod,
+
+            paymentSources: Object.keys(
+                order.payment_source || {}
+            ),
+
+            liabilityShift:
+                order.payment_source?.card
+                    ?.authentication_result
+                    ?.liability_shift,
+
+            authenticationStatus:
+                order.payment_source?.card
+                    ?.authentication_result
+                    ?.three_d_secure
+                    ?.authentication_status
+
+        });
+
+        // ==================== VERIFY APPROVAL ====================
+
+        
+        // ==================== VERIFY APPROVAL ====================
+
+        const cardAuthentication =
+            order.payment_source?.card?.authentication_result;
+
+        const authenticatedCardOrder =
+            paymentMethod === "CREDIT_DEBIT_CARD" &&
+            order.status === "CREATED" &&
+            Boolean(order.payment_source?.card) &&
+            cardAuthentication?.liability_shift === "POSSIBLE" &&
+            cardAuthentication?.three_d_secure
+                ?.authentication_status === "Y";
+
+        const canCaptureOrder =
+            order.status === "APPROVED" ||
+            authenticatedCardOrder;
+
         if (
-            !["APPROVED", "COMPLETED"]
-                .includes(order.status)
+            !canCaptureOrder &&
+            order.status !== "COMPLETED"
         ) {
 
             throw new ApiError(
@@ -469,60 +606,124 @@ export const captureInvoicePayment = asyncHandler(
 
         }
 
-        // Restrict this implementation to PayPal wallet.
-        // Do not silently accept another payment source.
 
-        if (!order.payment_source?.paypal) {
+        // ==================== VERIFY PAYMENT SOURCE ====================
 
-            throw new ApiError(
-                403,
-                "Unable to verify PayPal wallet payment"
+        const isCardPayment =
+            paymentMethod === "CREDIT_DEBIT_CARD";
+
+        let payerCountry;
+
+        let cardMetadata = {};
+
+        if (isCardPayment) {
+
+            const card = order.payment_source?.card;
+
+            if (!card) {
+                throw new ApiError(
+                    403,
+                    "Unable to verify card payment source"
+                );
+            }
+
+            payerCountry = verifyCardBillingCountry(
+                order,
+                invoice
+            );
+
+            const authentication =
+                card.authentication_result;
+
+            const liabilityShift =
+                authentication?.liability_shift;
+
+            // Verify authentication on the server.
+            // Never trust browser-supplied authentication data.
+
+            if (
+                canCaptureOrder &&
+                liabilityShift !== "POSSIBLE"
+            ) {
+                throw new ApiError(
+                    403,
+                    "Card authentication could not be safely verified"
+                );
+            }
+
+            cardMetadata = {
+
+                cardBrand: card.brand || null,
+
+                cardLastDigits:
+                    /^\d{4}$/.test(card.last_digits || "")
+                        ? card.last_digits
+                        : null,
+
+                cardBillingCountry: payerCountry,
+
+                liabilityShift:
+                    liabilityShift || null,
+
+                authenticationStatus:
+                    authentication?.three_d_secure
+                        ?.authentication_status ||
+                    authentication?.authentication_status ||
+                    null
+
+            };
+
+        } else {
+
+            // ==================== VERIFY WALLET ====================
+
+            if (!order.payment_source?.paypal) {
+                throw new ApiError(
+                    403,
+                    "Unable to verify PayPal wallet payment"
+                );
+            }
+
+            payerCountry = verifyPayerCountry(
+                order,
+                invoice
             );
 
         }
 
-        const payerCountry = verifyPayerCountry(
-            order,
-            invoice
-        );
+        // ==================== CAPTURE APPROVED ORDER ====================
 
-        if (order.status === "APPROVED") {
+        if (canCaptureOrder) {
 
-            // Save the verified country before capture.
-            // Keep the existing attempt pending if the
-            // network fails during capture.
+            // Keep the attempt pending if a network
+            // failure occurs during capture.
 
             const claimed =
                 await prisma.invoicePayment.updateMany({
                     where: {
                         id: payment.id,
-
                         status: {
                             in: ["CREATED", "PENDING"]
                         }
                     },
-
                     data: {
                         payerCountry,
-
                         status: "PENDING"
                     }
                 });
 
             if (!claimed.count) {
-
                 throw new ApiError(
                     409,
                     "Payment state has changed"
                 );
-
             }
 
             order = await callPayPal(
                 () => captureInvoicePayPalOrder(payment)
             );
 
-            // Retrieve the canonical order representation.
+            // Retrieve the canonical PayPal representation.
 
             order = await callPayPal(
                 () => getInvoicePayPalOrder(
@@ -532,10 +733,33 @@ export const captureInvoicePayment = asyncHandler(
 
         }
 
-        // Also handles recovery if PayPal captured the
-        // payment but the earlier HTTP response was lost.
+        // ==================== POST-CAPTURE VERIFICATION ====================
 
-        verifyPayerCountry(order, invoice);
+        // Also handles recovery when PayPal captured
+        // the payment but the HTTP response was lost.
+
+        if (isCardPayment) {
+
+            payerCountry = verifyCardBillingCountry(
+                order,
+                invoice
+            );
+
+        } else {
+
+            if (!order.payment_source?.paypal) {
+                throw new ApiError(
+                    403,
+                    "Unable to verify PayPal wallet payment"
+                );
+            }
+
+            payerCountry = verifyPayerCountry(
+                order,
+                invoice
+            );
+
+        }
 
         const capture = verifyInvoiceCapture(
             order,
@@ -543,14 +767,20 @@ export const captureInvoicePayment = asyncHandler(
             payment
         );
 
+        // ==================== NON-COMPLETED CAPTURE ====================
+
         if (capture.status !== "COMPLETED") {
 
-            console.log("PayPal capture status:", capture.status);
+            console.log(
+                "PayPal capture status:",
+                capture.status
+            );
 
-                    console.log(
-                        "PayPal pending reason:",
-                        capture.status_details?.reason || "Not provided"
-                    );
+            console.log(
+                "PayPal pending reason:",
+                capture.status_details?.reason ||
+                    "Not provided"
+            );
 
             await prisma.invoicePayment.updateMany({
                 where: {
@@ -561,9 +791,7 @@ export const captureInvoicePayment = asyncHandler(
                 },
                 data: {
                     captureId: capture.id,
-
                     payerCountry,
-
                     status: "PENDING"
                 }
             });
@@ -572,16 +800,13 @@ export const captureInvoicePayment = asyncHandler(
                 success: true,
                 data: {
                     invoiceStatus: "PROCESSING",
-
                     paymentStatus: capture.status
                 }
             });
 
         }
 
-        // Update the invoice and payment atomically.
-
-                // ==================== COMPLETE PAYMENT ====================
+        // ==================== COMPLETE PAYMENT ====================
 
         const paidAt = new Date();
 
@@ -590,37 +815,30 @@ export const captureInvoicePayment = asyncHandler(
 
                 const updatedInvoice =
                     await tx.invoice.updateMany({
-
                         where: {
                             id: invoice.id,
                             status: "PROCESSING"
                         },
-
                         data: {
                             status: "PAID",
                             paidAt
                         }
-
                     });
 
                 if (!updatedInvoice.count) {
 
                     const current =
                         await tx.invoice.findUnique({
-
                             where: {
                                 id: invoice.id
                             }
-
                         });
 
                     const currentPayment =
                         await tx.invoicePayment.findUnique({
-
                             where: {
                                 id: payment.id
                             }
-
                         });
 
                     if (
@@ -629,8 +847,8 @@ export const captureInvoicePayment = asyncHandler(
                         currentPayment.captureId === capture.id
                     ) {
 
-                        // Payment was already completed.
-                        // Do not send another email.
+                        // Already processed.
+                        // Do not send duplicate notifications.
 
                         return false;
 
@@ -645,197 +863,176 @@ export const captureInvoicePayment = asyncHandler(
 
                 const updatedPayment =
                     await tx.invoicePayment.updateMany({
-
                         where: {
                             id: payment.id,
-
                             status: {
                                 in: ["CREATED", "PENDING"]
                             }
                         },
-
                         data: {
-
                             captureId: capture.id,
-
                             payerCountry,
-
+                            ...cardMetadata,
                             status: "COMPLETED",
-
                             verifiedAt: paidAt
-
                         }
-
                     });
 
                 if (!updatedPayment.count) {
-
                     throw new ApiError(
                         409,
                         "Payment state requires reconciliation"
                     );
-
                 }
 
                 return true;
 
             });
 
-        
-            
-            // ==================== SLACK PAYMENT NOTIFICATION ====================
+        // ==================== SLACK PAYMENT NOTIFICATION ====================
 
-            if (newlyCompleted) {
+        if (newlyCompleted) {
 
-                try {
+            try {
 
-                    const notificationInvoice =
-                        await prisma.invoice.findUnique({
+                const notificationInvoice =
+                    await prisma.invoice.findUnique({
+                        where: {
+                            id: invoice.id
+                        },
+                        include: {
+                            supportSession: {
+                                select: {
 
-                            where: {
-                                id: invoice.id
-                            },
+                                    id: true,
 
-                            include: {
+                                    category: true,
 
-                                supportSession: {
-
-                                    select: {
-
-                                        id: true,
-
-                                        category: true,
-
-                                        customer: {
-
-                                            select: {
-                                                customerNumber: true
-                                            }
-
-                                        },
-
-                                        agent: {
-
-                                            select: {
-                                                id: true,
-                                                name: true
-                                            }
-
-                                        },
-
-                                        superTechnician: {
-
-                                            select: {
-                                                id: true,
-                                                name: true
-                                            }
-
+                                    customer: {
+                                        select: {
+                                            customerNumber: true
                                         }
+                                    },
 
+                                    agent: {
+                                        select: {
+                                            id: true,
+                                            name: true
+                                        }
+                                    },
+
+                                    superTechnician: {
+                                        select: {
+                                            id: true,
+                                            name: true
+                                        }
                                     }
 
                                 }
-
                             }
-
-                        });
-
-                    const supportSession =
-                        notificationInvoice?.supportSession;
-
-                    const customerNumber =
-                        supportSession?.customer?.customerNumber
-                        ?? "Unavailable";
-
-                    const agentName = escapeSlackText(
-                        supportSession?.agent?.name
-                        || "Not assigned"
-                    );
-
-                    const superTechnicianName = escapeSlackText(
-                        supportSession?.superTechnician?.name
-                        || "Not assigned"
-                    );
-
-                    const slackMessage = [
-
-                        ":white_check_mark: *Payment Successfully Received*",
-
-                        "",
-
-                        "*CUSTOMER DETAILS*",
-
-                        `*Customer ID:* ${customerNumber}`,
-
-                        `*Service:* ${supportSession?.category || "Unavailable"}`,
-
-                        `*Session ID:* ${supportSession?.id || "Unavailable"}`,
-
-                        "",
-
-                        "*EMPLOYEE DETAILS*",
-
-                        `*Assigned Employee:* ${agentName}`,
-
-                        `*Super Technician:* ${superTechnicianName}`,
-
-                        "",
-
-                        "*PAYMENT DETAILS*",
-
-                        `*Invoice Number:* ${invoice.invoiceNumber}`,
-
-                        `*Amount Received:* ${invoice.totalAmount.toFixed(2)} ${invoice.currency}`,
-
-                        `*Billing Country:* ${invoice.billingCountry}`,
-
-                        "*Payment Method:* PayPal",
-
-                        `*Capture Reference:* ${capture.id}`,
-
-                        "*Payment Status:* Verified & Completed",
-
-                        "*Invoice Status:* PAID",
-
-                        `*Payment Time (UTC):* ${paidAt.toISOString()}`,
-
-                        "*Environment:* SANDBOX",
-
-                        "",
-
-                        "_Lin & S ERP — Payment Operations_"
-
-                    ].join("\n");
-
-                    void sendSlackNotification(
-
-                        slackMessage,
-
-                        "PAYMENT"
-
-                    ).catch(() => {
-
-                        console.error(
-                            "[Slack] Unexpected payment notification failure."
-                        );
-
+                        }
                     });
 
-                } catch (error) {
+                const supportSession =
+                    notificationInvoice?.supportSession;
+
+                const customerNumber =
+                    supportSession?.customer?.customerNumber
+                    ?? "Unavailable";
+
+                const agentName = escapeSlackText(
+                    supportSession?.agent?.name ||
+                    "Not assigned"
+                );
+
+                const superTechnicianName = escapeSlackText(
+                    supportSession?.superTechnician?.name ||
+                    "Not assigned"
+                );
+
+                const slackMessage = [
+
+                    ":white_check_mark: *Payment Successfully Received*",
+
+                    "",
+
+                    "*CUSTOMER DETAILS*",
+
+                    `*Customer ID:* ${customerNumber}`,
+
+                    `*Service:* ${
+                        supportSession?.category || "Unavailable"
+                    }`,
+
+                    `*Session ID:* ${
+                        supportSession?.id || "Unavailable"
+                    }`,
+
+                    "",
+
+                    "*EMPLOYEE DETAILS*",
+
+                    `*Assigned Employee:* ${agentName}`,
+
+                    `*Super Technician:* ${superTechnicianName}`,
+
+                    "",
+
+                    "*PAYMENT DETAILS*",
+
+                    `*Invoice Number:* ${invoice.invoiceNumber}`,
+
+                    `*Amount Received:* ${
+                        invoice.totalAmount.toFixed(2)
+                    } ${invoice.currency}`,
+
+                    `*Billing Country:* ${invoice.billingCountry}`,
+
+                    `*Payment Method:* ${
+                        isCardPayment
+                            ? "Debit / Credit Card via PayPal"
+                            : "PayPal Wallet"
+                    }`,
+
+                    `*Capture Reference:* ${capture.id}`,
+
+                    "*Payment Status:* Verified & Completed",
+
+                    "*Invoice Status:* PAID",
+
+                    `*Payment Time (UTC):* ${
+                        paidAt.toISOString()
+                    }`,
+
+                    "*Environment:* SANDBOX",
+
+                    "",
+
+                    "_Lin & S ERP — Payment Operations_"
+
+                ].join("\n");
+
+                void sendSlackNotification(
+                    slackMessage,
+                    "PAYMENT"
+                ).catch(() => {
 
                     console.error(
-
-                        "[Slack] Unable to prepare payment notification:",
-
-                        error.code || "SLACK_NOTIFICATION_FAILED"
-
+                        "[Slack] Unexpected payment notification failure."
                     );
 
-                }
+                });
+
+            } catch (error) {
+
+                console.error(
+                    "[Slack] Unable to prepare payment notification:",
+                    error.code || "SLACK_NOTIFICATION_FAILED"
+                );
 
             }
 
-
+        }
 
         // ==================== PAYMENT CONFIRMATION EMAIL ====================
 
@@ -847,52 +1044,37 @@ export const captureInvoicePayment = asyncHandler(
 
                 const paidInvoice =
                     await prisma.invoice.findUnique({
-
                         where: {
                             id: invoice.id
                         },
-
                         include: {
-
                             supportSession: {
-
                                 select: {
-
                                     customer: {
-
                                         select: {
                                             customerNumber: true,
                                             name: true,
                                             email: true
                                         }
-
                                     }
-
                                 }
-
                             }
-
                         }
-
                     });
 
                 if (!paidInvoice) {
-
                     throw new Error(
                         "Paid invoice not found"
                     );
-
                 }
 
                 const customer =
                     paidInvoice.supportSession.customer;
 
                 if (!customer?.email) {
-
                     throw new Error(
                         "Customer email unavailable"
                     );
-
                 }
 
                 const frontendUrl =
@@ -905,17 +1087,11 @@ export const captureInvoicePayment = asyncHandler(
                 ).toString();
 
                 await sendPaymentConfirmationEmail({
-
                     customer,
-
                     invoice: paidInvoice,
-
                     captureId: capture.id,
-
                     paidAt: paidInvoice.paidAt,
-
                     invoiceUrl
-
                 });
 
                 emailStatus = "ACCEPTED";
@@ -945,22 +1121,22 @@ export const captureInvoicePayment = asyncHandler(
         // ==================== FINAL RESPONSE ====================
 
         return res.status(200).json({
-
             success: true,
-
             message: "Payment completed successfully",
-
             data: {
-
                 invoiceStatus: "PAID",
-
                 paymentStatus: "COMPLETED",
-
                 emailStatus
-
             }
-
         });
 
     }
 );
+
+// ==================== CAPTURE HANDLERS ====================
+
+export const captureInvoicePayment =
+    capturePaymentHandler("PAYPAL_WALLET");
+
+export const captureInvoiceCardPayment =
+    capturePaymentHandler("CREDIT_DEBIT_CARD");

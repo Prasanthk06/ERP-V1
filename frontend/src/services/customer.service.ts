@@ -104,6 +104,107 @@ const SERVICE_CATALOG_DEFAULTS: Record<string, ServiceCatalogDefault> = {
   },
 };
 
+const ADDITIONAL_PUBLIC_SERVICES: CorporateService[] = [
+  {
+    id: 'svc-lin-digital-marketing',
+    slug: 'digital-marketing',
+    name: 'Digital Marketing & Campaign Management',
+    category: 'Digital Marketing',
+    iconName: 'barChart',
+    shortDescription:
+      'Strategic digital campaigns, audience targeting, content planning, and performance reporting to help your business reach more customers.',
+    detailedDescription:
+      'A coordinated digital marketing service shaped around your business goals. We plan and manage campaigns across suitable channels, refine audience targeting, align creative with your brand, and review performance to guide the next steps.',
+    keyFeatures: [
+      'Campaign planning and channel recommendations',
+      'Audience targeting and creative direction',
+      'Campaign performance and conversion reporting',
+    ],
+    inclusions: [
+      'Discovery call to understand business goals',
+      'Recommended campaign scope and delivery plan',
+      'Performance review and next-step recommendations',
+    ],
+    pricing: {
+      amount: null,
+      currency: 'USD',
+      billingLabel: 'Scope & pricing confirmed after consultation',
+      isPlaceholder: true,
+    },
+    estimatedTimeline: 'Campaign Scope Review',
+    isPlaceholder: true,
+    isActive: true,
+  },
+  {
+    id: 'svc-lin-seo-optimization',
+    slug: 'seo-optimization',
+    name: 'SEO Optimization',
+    category: 'SEO Optimization',
+    iconName: 'compass',
+    shortDescription:
+      'Improve search visibility with technical audits, keyword strategy, on-page improvements, and clear progress reporting.',
+    detailedDescription:
+      'A practical search optimization service covering technical website health, relevant keyword opportunities, on-page content structure, and search performance. Recommendations are prioritized around your site and business goals.',
+    keyFeatures: [
+      'Technical SEO and indexability review',
+      'Keyword and competitor opportunity research',
+      'On-page optimization recommendations',
+    ],
+    inclusions: [
+      'Website and search visibility assessment',
+      'Prioritized optimization roadmap',
+      'Progress reporting and review session',
+    ],
+    pricing: {
+      amount: null,
+      currency: 'USD',
+      billingLabel: 'Scope & pricing confirmed after consultation',
+      isPlaceholder: true,
+    },
+    estimatedTimeline: 'SEO Scope Review',
+    isPlaceholder: true,
+    isActive: true,
+  },
+  {
+    id: 'svc-lin-videography',
+    slug: 'videography',
+    name: 'Videography & Video Production',
+    category: 'Videography',
+    iconName: 'layers',
+    shortDescription:
+      'Professional video planning, filming, and editing for brand stories, product showcases, and business campaigns.',
+    detailedDescription:
+      'End-to-end video production tailored to your audience and intended channels. We align on the concept and deliverables, plan the shoot, capture footage, and edit the final video for the agreed formats.',
+    keyFeatures: [
+      'Creative planning and production coordination',
+      'Professional filming for business and brand content',
+      'Edited video delivery for agreed channels',
+    ],
+    inclusions: [
+      'Project brief and production scope review',
+      'Filming and post-production plan',
+      'Final delivery in agreed formats',
+    ],
+    pricing: {
+      amount: null,
+      currency: 'USD',
+      billingLabel: 'Scope & pricing confirmed after consultation',
+      isPlaceholder: true,
+    },
+    estimatedTimeline: 'Production Scope Review',
+    isPlaceholder: true,
+    isActive: true,
+  },
+];
+
+function appendAdditionalPublicServices(services: CorporateService[]) {
+  const existingSlugs = new Set(services.map((service) => service.slug));
+  return [
+    ...services,
+    ...ADDITIONAL_PUBLIC_SERVICES.filter((service) => !existingSlugs.has(service.slug)),
+  ];
+}
+
 const mapBackendService = (
   service: BackendService
 ): CorporateService => {
@@ -146,6 +247,10 @@ const mapBackendService = (
 };
 
 export const customerService = {
+  async getPublicServices(): Promise<CorporateService[]> {
+    return appendAdditionalPublicServices(await this.getServices());
+  },
+
   async getServices(): Promise<CorporateService[]> {
 
   if (env.useMockApi) {

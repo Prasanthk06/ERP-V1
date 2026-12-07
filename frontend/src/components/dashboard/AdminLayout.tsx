@@ -155,23 +155,23 @@ export const AdminLayout: React.FC = () => {
   };
 
   return (
-    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#F4F6FA]">
-      {/* Desktop Fixed Light Vento-Style Sidebar */}
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#eff0f6]">
+      {/* Desktop sidebar */}
       <aside
         className={cn(
-          'hidden h-full shrink-0 overflow-y-auto border-r border-[#E8EDF4] bg-white text-slate-600 lg:flex lg:flex-col transition-all duration-200',
+          'hidden h-full shrink-0 overflow-y-auto border-r border-[#35415b] bg-[#28334b] text-slate-100 lg:flex lg:flex-col transition-all duration-200',
           collapsed ? 'w-20' : 'w-64'
         )}
       >
-        <div className="flex h-16 items-center justify-between border-b border-[#E8EDF4] px-4">
+        <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
           <Link to={portalHome} className="overflow-hidden">
-            <BrandLogo variant="dark" compact />
+            <BrandLogo variant="light" compact />
           </Link>
         </div>
 
         <nav className="flex-1 space-y-1 px-3 py-5" aria-label="CRM Modules">
           {!collapsed && (
-            <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
+            <p className="px-3 pb-2 text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-300">
               Operations Workspace
             </p>
           )}
@@ -185,15 +185,15 @@ export const AdminLayout: React.FC = () => {
                   cn(
                     'flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-all duration-150',
                     isActive
-                      ? 'bg-[#EFF4FF] font-semibold text-[#0F172A] shadow-2xs ring-1 ring-blue-100'
-                      : 'text-slate-500 hover:bg-slate-50 hover:text-[#0F172A]'
+                      ? 'border-r-4 border-violet-400 bg-[#3a4764] font-semibold text-white'
+                      : 'text-slate-200 hover:bg-white/10 hover:text-white'
                   )
                 }
               >
                 {({ isActive }) => (
                   <>
                     <Icon
-                      className={cn('h-4 w-4 shrink-0', isActive ? 'text-[#2563EB]' : 'text-slate-400')}
+                      className={cn('h-4 w-4 shrink-0', isActive ? 'text-violet-200' : 'text-slate-300')}
                       aria-hidden="true"
                     />
                     {!collapsed && <span>{item.label}</span>}
@@ -204,14 +204,14 @@ export const AdminLayout: React.FC = () => {
           })}
         </nav>
 
-        <div className="space-y-2 border-t border-[#E8EDF4] p-3">
+        <div className="space-y-2 border-t border-white/10 p-3">
           {!collapsed && adminUser && (
-            <div className="flex items-center gap-2.5 rounded-xl bg-[#F8FAFC] px-3 py-2.5 ring-1 ring-[#E8EDF4]">
+            <div className="flex items-center gap-2.5 rounded-xl bg-white/10 px-3 py-2.5 ring-1 ring-white/10">
               <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#2563EB] text-xs font-bold text-white">
                 {(adminUser.name || 'S').charAt(0).toUpperCase()}
               </div>
               <div className="min-w-0 flex-1">
-                <p className="truncate text-xs font-semibold text-[#0F172A]">{adminUser.name}</p>
+                <p className="truncate text-xs font-semibold text-white">{adminUser.name}</p>
                 <p className="truncate text-[10px] text-slate-400">{portalLabel}</p>
               </div>
             </div>
@@ -220,7 +220,7 @@ export const AdminLayout: React.FC = () => {
           <button
             type="button"
             onClick={toggleSidebar}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-slate-500 transition-colors hover:bg-slate-100 hover:text-[#0F172A]"
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-slate-200 transition-colors hover:bg-white/10 hover:text-white"
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           >
             {collapsed ? (
@@ -235,7 +235,7 @@ export const AdminLayout: React.FC = () => {
           <button
             type="button"
             onClick={handleLogout}
-            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50"
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-rose-200 transition-colors hover:bg-white/10"
           >
             <LogOut className="h-4 w-4 shrink-0" />
             {!collapsed && <span>Sign Out</span>}
@@ -251,14 +251,14 @@ export const AdminLayout: React.FC = () => {
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex w-64 flex-col bg-white text-slate-600 shadow-2xl">
-            <div className="flex h-16 items-center justify-between border-b border-[#E8EDF4] px-4">
-              <BrandLogo variant="dark" compact />
+          <aside className="relative z-10 flex w-64 flex-col bg-[#28334b] text-slate-100 shadow-2xl">
+            <div className="flex h-16 items-center justify-between border-b border-white/10 px-4">
+              <BrandLogo variant="light" compact />
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
                 aria-label="Close sidebar"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-[#0F172A]"
+                className="rounded-lg p-1.5 text-slate-200 hover:bg-white/10 hover:text-white"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -275,8 +275,8 @@ export const AdminLayout: React.FC = () => {
                       cn(
                         'flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-medium transition-colors',
                         isActive
-                          ? 'bg-[#EFF4FF] font-semibold text-[#0F172A]'
-                          : 'text-slate-500 hover:bg-slate-50 hover:text-[#0F172A]'
+                          ? 'border-r-4 border-violet-400 bg-[#3a4764] font-semibold text-white'
+                          : 'text-slate-200 hover:bg-white/10 hover:text-white'
                       )
                     }
                   >
@@ -286,11 +286,11 @@ export const AdminLayout: React.FC = () => {
                 );
               })}
             </nav>
-            <div className="border-t border-[#E8EDF4] p-3">
+            <div className="border-t border-white/10 p-3">
               <button
                 type="button"
                 onClick={handleLogout}
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-2 text-xs font-medium text-rose-200 hover:bg-white/10"
               >
                 <LogOut className="h-4 w-4" />
                 <span>Sign Out</span>

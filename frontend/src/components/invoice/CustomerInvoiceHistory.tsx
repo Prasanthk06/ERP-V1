@@ -45,8 +45,11 @@ export function CustomerInvoiceHistory({ customer, portal }: { customer: Custome
   const invoices = cases.flatMap((supportCase) =>
     supportCase.invoices.map((invoice) => ({ ...invoice, supportCase }))
   ).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
-  const eligible = cases.filter((supportCase) => supportCase.status === 'ACTIVE' &&
+  const canInvoice = (supportCase: CustomerCase) => supportCase.status === 'ACTIVE' ||
+    (portal === 'admin' && supportCase.status === 'CLOSED');
+  const eligible = cases.filter((supportCase) => canInvoice(supportCase) &&
     supportCase.invoices.every((invoice) => invoice.status !== 'DRAFT'));
+  const direct = portal === 'admin' && history.isSuccess && !cases.some((supportCase) => supportCase.status === 'BILLING' && supportCase.invoices.some((invoice) => invoice.status === 'DRAFT'));
   const selected = cases.find((supportCase) => supportCase.id === caseId);
 
   const refresh = () => {
@@ -60,10 +63,10 @@ export function CustomerInvoiceHistory({ customer, portal }: { customer: Custome
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h3 className="font-display text-lg font-bold text-navy-900">Invoice history</h3>
-          <p className="mt-1 text-xs text-slate-600">Review this customer's invoices and create an invoice for an active case.</p>
+          <p className="mt-1 text-xs text-slate-600">Review this customer's invoices and create an invoice from an eligible case or an admin billing record.</p>
         </div>
-        <Button type="button" size="sm" disabled={!eligible.length}
-          onClick={() => { setCaseId(eligible[0].id); setGenerating(true); setInvoiceId(''); }}>
+        <Button type="button" size="sm" disabled={!eligible.length && !direct}
+          onClick={() => { setCaseId(eligible[0]?.id ?? ''); setGenerating(true); setInvoiceId(''); }}>
           <Plus className="h-4 w-4" /> Generate New Invoice
         </Button>
       </header>
@@ -84,7 +87,7 @@ export function CustomerInvoiceHistory({ customer, portal }: { customer: Custome
                     onClick={() => { setGenerating(false); setInvoiceId(invoiceId === invoice.id ? '' : invoice.id); }}>
                     {invoiceId === invoice.id ? 'Hide details' : 'Inspect invoice'}
                   </Button>
-                  {invoice.status === 'DRAFT' && invoice.supportCase.status === 'ACTIVE' && (
+                  {invoice.status === 'DRAFT' && (canInvoice(invoice.supportCase) || (portal === 'admin' && invoice.supportCase.status === 'BILLING')) && (
                     <Button type="button" size="sm" onClick={() => { setCaseId(invoice.supportCase.id); setGenerating(true); setInvoiceId(''); }}>
                       Continue draft
                     </Button>
@@ -94,16 +97,24 @@ export function CustomerInvoiceHistory({ customer, portal }: { customer: Custome
             ))}
           </div>
         )}
-      {!history.isPending && !history.isError && !eligible.length && !generating && (
+      {!history.isPending && !history.isError && !eligible.length && !direct && !generating && (
         <p className="text-xs text-slate-600">
-          {cases.some((supportCase) => supportCase.status === 'ACTIVE')
-            ? 'Continue the draft on an active case before starting another invoice for that case.'
-            : 'A new invoice requires an active support case.'}
+          {cases.some(canInvoice)
+            ? 'Continue the existing draft before starting another invoice for that case.'
+            : portal === 'admin' ? 'Continue the existing billing draft to finish this invoice.'
+              : 'A new invoice requires an active support case.'}
         </p>
       )}
       <Modal open={Boolean(invoiceId)} onClose={() => setInvoiceId('')} variant="fullscreen" title="Invoice details">
         {invoiceId && <div className="mx-auto max-w-5xl"><InvoiceInspection invoiceId={invoiceId} /></div>}
       </Modal>
+      {generating && !selected && portal === 'admin' && (
+        <div className="space-y-4 border-t border-slate-200 pt-4">
+          <Button type="button" variant="outline" size="sm" onClick={() => setGenerating(false)}>Close invoice builder</Button>
+          <InvoiceBuilder customerId={customer.id} customerName={customer.fullName}
+            billingOnly invoiceOnly draftsOnly onInvoiceGenerated={refresh} />
+        </div>
+      )}
       {generating && selected && (
         <div className="space-y-4 border-t border-slate-200 pt-4">
           <div className="flex flex-wrap items-end justify-between gap-3">
@@ -119,7 +130,7 @@ export function CustomerInvoiceHistory({ customer, portal }: { customer: Custome
           </div>
           <InvoiceBuilder key={selected.id} sessionId={selected.id} customerNumber={selected.customer.customerNumber}
             customerName={customer.fullName} existingIssue={selected.issue} existingDiagnosis={selected.diagnosis}
-            draftsOnly onInvoiceGenerated={refresh} />
+            draftsOnly billingOnly={selected.status === 'BILLING'} invoiceOnly={selected.status !== 'ACTIVE'} onInvoiceGenerated={refresh} />
         </div>
       )}
     </section>

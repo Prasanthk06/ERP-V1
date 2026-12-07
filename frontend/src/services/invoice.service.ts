@@ -22,7 +22,8 @@ export interface InvoiceExpiry {
 }
 
 export interface CreateInvoiceInput {
-  supportSessionId: string;
+  supportSessionId?: string;
+  customerId?: string;
   billingCountry: BillingCountry;
   currency: BillingCurrency;
   items: InvoiceItemInput[];

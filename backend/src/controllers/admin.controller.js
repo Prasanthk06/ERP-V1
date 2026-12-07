@@ -61,6 +61,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
         revenueAgg,
         queue,
         sessions,
+        billingSessions,
         technicians,
         metrics,
     ] = await Promise.all([
@@ -88,6 +89,12 @@ export const getDashboard = asyncHandler(async (req, res) => {
             orderBy: { createdAt: "desc" },
             take: 100,
         }),
+        prisma.supportSession.findMany({
+            where: { status: "BILLING" },
+            select: sessionOverviewSelect,
+            orderBy: { updatedAt: "desc" },
+            take: 30,
+        }),
         getTechnicianRoster(prisma),
         getSupportMetrics(),
     ]);
@@ -105,6 +112,7 @@ export const getDashboard = asyncHandler(async (req, res) => {
             },
             queue,
             sessions,
+            billingSessions,
             technicians,
             metrics,
         },
@@ -588,6 +596,7 @@ export const getPayments = asyncHandler(async (req, res) => {
 
 export const getOnboardingRecords = asyncHandler(async (req, res) => {
     const sessions = await prisma.supportSession.findMany({
+        where: { status: { not: "BILLING" } },
         select: sessionOverviewSelect,
         orderBy: { createdAt: "desc" },
         take: 100,
@@ -598,6 +607,7 @@ export const getOnboardingRecords = asyncHandler(async (req, res) => {
 
 export const getSupportSessions = asyncHandler(async (req, res) => {
     const sessions = await prisma.supportSession.findMany({
+        where: { status: { not: "BILLING" } },
         select: sessionOverviewSelect,
         orderBy: { createdAt: "desc" },
         take: 150,

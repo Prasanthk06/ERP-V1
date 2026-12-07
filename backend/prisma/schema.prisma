@@ -42,6 +42,7 @@ enum SupportStatus {
   PENDING
   ACTIVE
   CLOSED
+  BILLING
 }
 
 enum DeliveryStatus {

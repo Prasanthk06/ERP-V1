@@ -38,7 +38,8 @@ const invoiceItemSchema = z.object({
 
 export const createInvoiceSchema = z.object({
 
-    supportSessionId: z.string().uuid(),
+    supportSessionId: z.string().uuid().optional(),
+    customerId: z.string().uuid().optional(),
 
     billingCountry: z.enum(["US", "CA"]),
 
@@ -66,6 +67,10 @@ export const createInvoiceSchema = z.object({
         .optional()
 
 }).strict().superRefine((data, ctx) => {
+
+    if (Boolean(data.supportSessionId) === Boolean(data.customerId)) {
+        ctx.addIssue({ code: "custom", path: ["customerId"], message: "Select one support case or customer" });
+    }
 
     if ((data.durationValue === undefined) !== (data.durationUnit === undefined)) {
         ctx.addIssue({

@@ -1,0 +1,1 @@
+ALTER TYPE "SupportStatus" ADD VALUE 'BILLING';

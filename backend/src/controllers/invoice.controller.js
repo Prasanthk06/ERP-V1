@@ -23,7 +23,8 @@ export const createInvoice = asyncHandler(
             async (req, res) => {
 
                 const {
-            supportSessionId,
+            supportSessionId: requestedSessionId,
+            customerId,
             billingCountry,
             currency,
             items,
@@ -36,7 +37,10 @@ export const createInvoice = asyncHandler(
             notes
             } = req.body;
 
-            validatePaymentRegion(billingCountry, currency);
+        if (customerId && req.user.role !== "ADMIN") {
+            throw new ApiError(403, "Only administrators can create customer-only invoices");
+        }
+        validatePaymentRegion(billingCountry, currency);
 
         const calculated = calculateInvoice(
             items,
@@ -47,9 +51,16 @@ export const createInvoice = asyncHandler(
         const invoice = await prisma.$transaction(
             async (tx) => {
 
+                let supportSessionId = requestedSessionId;
+                if (customerId) {
+                    const customers = await tx.$queryRaw`SELECT id FROM "Customer" WHERE id = ${customerId} FOR UPDATE`;
+                    if (!customers.length) throw new ApiError(404, "Customer not found");
+                    const billing = await tx.supportSession.findFirst({ where: { customerId, status: "BILLING" } });
+                    supportSessionId = billing?.id ?? (await tx.supportSession.create({ data: { customerId, status: "BILLING" } })).id;
+                }
                 const sessionWhere =
                     req.user.role === "ADMIN"
-                        ? { id: supportSessionId, status: "ACTIVE" }
+                        ? { id: supportSessionId, status: { in: ["ACTIVE", "CLOSED", "BILLING"] } }
                         : {
                               id: supportSessionId,
                               status: "ACTIVE",
@@ -69,7 +80,7 @@ export const createInvoice = asyncHandler(
                 if (locked.count === 0) {
                     throw new ApiError(
                         404,
-                        "Active assigned session not found"
+                        "Support case is unavailable for invoicing"
                     );
                 }
 
@@ -85,7 +96,7 @@ export const createInvoice = asyncHandler(
                     session.diagnosis?.trim() ||
                     "";
 
-                if (!resolvedDiagnosis) {
+                if (!resolvedDiagnosis && session.status !== "BILLING") {
                     throw new ApiError(
                         400,
                         "Record technical diagnosis first"
@@ -93,8 +104,8 @@ export const createInvoice = asyncHandler(
                 }
 
                 if (
-                    (technicalIssue && technicalIssue.trim()) ||
-                    (resolutionSummary && resolutionSummary.trim())
+                    session.status === "ACTIVE" &&
+                    (technicalIssue?.trim() || resolutionSummary?.trim())
                 ) {
                     await tx.supportSession.update({
                         where: { id: supportSessionId },
@@ -301,7 +312,7 @@ export const publishInvoice = asyncHandler(
         const publishAccessFilter =
             req.user.role === "ADMIN"
                 ? {
-                    status: "ACTIVE"
+                    status: { in: ["ACTIVE", "CLOSED", "BILLING"] }
                 }
                 : {
                     status: "ACTIVE",

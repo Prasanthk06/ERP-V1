@@ -32,17 +32,23 @@ import type {
 // ==================== PROPS ====================
 
 interface InvoiceBuilderProps {
-  sessionId: string;
-  customerNumber: number;
+  sessionId?: string;
+  customerId?: string;
+  billingOnly?: boolean;
+  customerNumber?: number;
   customerName: string;
   existingIssue?: string | null;
   existingDiagnosis?: string | null;
   onInvoiceGenerated?: () => void;
   draftsOnly?: boolean;
+  invoiceOnly?: boolean;
 }
 
+const serviceOptions = ['Wi-Fi', 'Server', 'Printer', 'Digital Marketing', 'SEO Optimization', 'Videographer'];
+type ServiceItem = InvoiceItemInput & { service: string };
+
 const inputClass =
-  'w-full border border-slate-300 bg-white px-3 py-2.5 text-sm outline-none focus:border-corporate-blue disabled:bg-slate-100';
+  'w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 shadow-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:bg-slate-100';
 
 function errorMessage(error: unknown) {
   return error instanceof Error
@@ -60,12 +66,15 @@ export const InvoiceBuilder: React.FC<
   InvoiceBuilderProps
 > = ({
   sessionId,
+  customerId,
+  billingOnly = false,
   customerNumber,
   customerName,
   existingIssue,
   existingDiagnosis,
   onInvoiceGenerated,
   draftsOnly = false,
+  invoiceOnly = false,
 }) => {
 
   const [technicalIssue, setTechnicalIssue] = useState(
@@ -95,17 +104,14 @@ export const InvoiceBuilder: React.FC<
   // ==================== INVOICE STATE ====================
 
   const [items, setItems] =
-    useState<InvoiceItemInput[]>([
+    useState<ServiceItem[]>([
       {
+        service: '',
         description: '',
         quantity: 1,
         unitPrice: '',
       },
     ]);
-
-  const [taxAmount, setTaxAmount] = useState('0');
-
-  const [discount, setDiscount] = useState('0');
 
   const [notes, setNotes] = useState('');
 
@@ -119,7 +125,7 @@ export const InvoiceBuilder: React.FC<
 
   const busyRef = useRef(false);
 
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(Boolean(sessionId));
 
   const [loadFailed, setLoadFailed] = useState(false);
 
@@ -129,7 +135,8 @@ export const InvoiceBuilder: React.FC<
   // ==================== LOAD EXISTING DATA ====================
 
   useEffect(() => {
-
+    if (!sessionId) return;
+    const caseId = sessionId;
     let cancelled = false;
 
     async function load() {
@@ -138,7 +145,7 @@ export const InvoiceBuilder: React.FC<
 
         const session =
           await invoiceService.getSessionDetails(
-            sessionId
+            caseId
           );
 
         const draft = session.invoices?.find((item) => item.status === 'DRAFT');
@@ -186,7 +193,7 @@ export const InvoiceBuilder: React.FC<
 
   // ==================== PREVIEW TOTALS ====================
 
-  const subtotal = items.reduce(
+  const total = items.reduce(
 
     (sum, item) =>
 
@@ -197,11 +204,6 @@ export const InvoiceBuilder: React.FC<
     0
 
   );
-
-  const total =
-    subtotal +
-    (Number(taxAmount) || 0) -
-    (Number(discount) || 0);
 
   const locked = Boolean(invoice);
 
@@ -218,6 +220,7 @@ export const InvoiceBuilder: React.FC<
       ...previous,
 
       {
+        service: '',
         description: '',
         quantity: 1,
         unitPrice: '',
@@ -243,7 +246,7 @@ export const InvoiceBuilder: React.FC<
 
   function updateItem(
     index: number,
-    patch: Partial<InvoiceItemInput>
+    patch: Partial<ServiceItem>
   ) {
 
     setItems(previous =>
@@ -287,7 +290,7 @@ export const InvoiceBuilder: React.FC<
     try {
 
       await invoiceService.saveDiagnosis(
-        sessionId,
+        sessionId!,
         value
       );
 
@@ -324,12 +327,12 @@ export const InvoiceBuilder: React.FC<
 
     setError(null);
 
-    if (technicalIssue.trim().length < 3) {
+    if (!billingOnly && technicalIssue.trim().length < 3) {
       setError('Enter the technical issue before generating the invoice.');
       return;
     }
 
-    if (diagnosis.trim().length < 5) {
+    if (!billingOnly && diagnosis.trim().length < 5) {
       setError('Describe how the issue was solved (at least 5 characters).');
       return;
     }
@@ -349,6 +352,7 @@ export const InvoiceBuilder: React.FC<
 
     const invalidItem = items.some(item =>
 
+      !item.service ||
       item.description.trim().length < 3 ||
 
       item.description.trim().length > 500 ||
@@ -368,22 +372,17 @@ export const InvoiceBuilder: React.FC<
     if (invalidItem) {
 
       setError(
-        'Enter a valid description, quantity and unit price for every item.'
+        'Select a service and enter a valid quantity and unit price for every item.'
       );
 
       return;
 
     }
 
-    if (
-      !isMoney(taxAmount) ||
-      !isMoney(discount) ||
-      Number(discount) > subtotal ||
-      total <= 0
-    ) {
+    if (total <= 0) {
 
       setError(
-        'Check the tax, discount and total amount.'
+        'The invoice total must be greater than zero.'
       );
 
       return;
@@ -398,6 +397,7 @@ export const InvoiceBuilder: React.FC<
 
       const result = await invoiceService.create({
         supportSessionId: sessionId,
+        customerId,
         billingCountry,
         currency,
         items: items.map(item => ({
@@ -405,8 +405,8 @@ export const InvoiceBuilder: React.FC<
           quantity: item.quantity,
           unitPrice: item.unitPrice,
         })),
-        taxAmount,
-        discount,
+        taxAmount: '0',
+        discount: '0',
         technicalIssue: technicalIssue.trim(),
         resolutionSummary: diagnosis.trim(),
         durationValue,
@@ -522,7 +522,7 @@ export const InvoiceBuilder: React.FC<
 
       {/* TECHNICAL ISSUE & HOW IT WAS SOLVED */}
 
-      <section className="rounded-2xl border border-[#E8EDF4] bg-white p-5 space-y-4">
+      {!billingOnly && <section className="rounded-2xl border border-[#E8EDF4] bg-white p-5 space-y-4">
 
         <div>
           <h2 className="font-display text-lg font-bold text-[#0F172A]">
@@ -566,7 +566,7 @@ export const InvoiceBuilder: React.FC<
           />
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3">
+        {!invoiceOnly && <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <Button
               type="button"
@@ -588,29 +588,28 @@ export const InvoiceBuilder: React.FC<
               </span>
             )}
           </div>
-        </div>
+        </div>}
 
-      </section>
+      </section>}
 
       {/* INVOICE BUILDER */}
 
-      <section className="space-y-5 border border-slate-200 bg-white p-5">
+      <section className="space-y-6 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-7">
 
-        <div className="flex items-center gap-3">
-
-          <Receipt className="h-6 w-6 text-navy-900" />
+        <div className="flex items-center gap-4 rounded-2xl bg-gradient-to-br from-slate-900 to-indigo-800 px-5 py-5 text-white">
+          <Receipt className="h-6 w-6 shrink-0 text-indigo-200" />
 
           <div>
 
-            <h2 className="font-display text-lg font-bold text-navy-900">
+            <h2 className="font-display text-lg font-bold !text-white">
 
               Customer Invoice
 
             </h2>
 
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-indigo-100">
 
-              {customerName} — #{customerNumber}
+              {customerName}{customerNumber ? ' — #' + customerNumber : ''}
 
             </p>
 
@@ -794,7 +793,7 @@ export const InvoiceBuilder: React.FC<
 
                 key={index}
 
-                className="space-y-3 border border-slate-200 bg-slate-50 p-4"
+                className="space-y-4 rounded-2xl border border-slate-200 bg-gradient-to-br from-slate-50 to-white p-4 shadow-sm sm:p-5"
 
               >
 
@@ -828,24 +827,26 @@ export const InvoiceBuilder: React.FC<
 
                 </div>
 
-                <input
-
-                  value={item.description}
-
-                  disabled={disabled}
-
-                  maxLength={500}
-
-                  placeholder="Service description"
-
-                  className={inputClass}
-
-                  onChange={event => updateItem(
-                    index,
-                    { description: event.target.value }
-                  )}
-
-                />
+                <label className="block space-y-1.5 text-sm font-medium text-slate-700">
+                  <span>Service</span>
+                  <select aria-label={`Service item ${index + 1} service`} value={item.service} disabled={disabled} className={inputClass}
+                    onChange={(event) => {
+                      const service = event.target.value;
+                      updateItem(index, { service, description: service === 'other' ? '' : service });
+                    }}>
+                    <option value="">Select a service</option>
+                    {serviceOptions.map((service) => <option key={service} value={service}>{service}</option>)}
+                    <option value="other">Other</option>
+                  </select>
+                </label>
+                {item.service === 'other' && (
+                  <label className="block space-y-1.5 text-sm font-medium text-slate-700">
+                    <span>Custom service</span>
+                    <input aria-label={`Service item ${index + 1} custom service`} value={item.description} disabled={disabled} maxLength={500}
+                      placeholder="Enter the service name" className={inputClass}
+                      onChange={(event) => updateItem(index, { description: event.target.value })} />
+                  </label>
+                )}
 
                 <div className="grid grid-cols-2 gap-3">
 
@@ -858,7 +859,7 @@ export const InvoiceBuilder: React.FC<
                     </label>
 
                     <input
-
+                      aria-label={`Service item ${index + 1} quantity`}
                       type="number"
 
                       min={1}
@@ -895,7 +896,7 @@ export const InvoiceBuilder: React.FC<
                     </label>
 
                     <input
-
+                      aria-label={`Service item ${index + 1} unit price`}
                       type="number"
 
                       min="0.01"
@@ -954,72 +955,6 @@ export const InvoiceBuilder: React.FC<
 
             </Button>
 
-            {/* TAX AND DISCOUNT */}
-
-            <div className="grid grid-cols-2 gap-4">
-
-              <div>
-
-                <label className="mb-2 block text-sm">
-
-                  Tax Amount ({currency})
-
-                </label>
-
-                <input
-
-                  type="number"
-
-                  min={0}
-
-                  step="0.01"
-
-                  value={taxAmount}
-
-                  disabled={disabled}
-
-                  onChange={event =>
-                    setTaxAmount(event.target.value)
-                  }
-
-                  className={inputClass}
-
-                />
-
-              </div>
-
-              <div>
-
-                <label className="mb-2 block text-sm">
-
-                  Discount ({currency})
-
-                </label>
-
-                <input
-
-                  type="number"
-
-                  min={0}
-
-                  step="0.01"
-
-                  value={discount}
-
-                  disabled={disabled}
-
-                  onChange={event =>
-                    setDiscount(event.target.value)
-                  }
-
-                  className={inputClass}
-
-                />
-
-              </div>
-
-            </div>
-
             {/* ADDITIONAL NOTES */}
 
             <textarea
@@ -1044,7 +979,7 @@ export const InvoiceBuilder: React.FC<
 
             {/* INVOICE TOTALS */}
 
-            <div className="space-y-3 border-t border-slate-200 pt-4 text-sm">
+            <div className="space-y-3 rounded-2xl border border-indigo-100 bg-indigo-50/70 p-5 text-sm">
 
               <div className="flex justify-between">
 
@@ -1055,44 +990,6 @@ export const InvoiceBuilder: React.FC<
                   {billingCountry === 'US'
                     ? 'United States'
                     : 'Canada'}
-
-                </span>
-
-              </div>
-
-              <div className="flex justify-between">
-
-                <span>Subtotal</span>
-
-                <span>
-
-                  {currency} {subtotal.toFixed(2)}
-
-                </span>
-
-              </div>
-
-              <div className="flex justify-between">
-
-                <span>Tax</span>
-
-                <span>
-
-                  {currency}{' '}
-                  {(Number(taxAmount) || 0).toFixed(2)}
-
-                </span>
-
-              </div>
-
-              <div className="flex justify-between">
-
-                <span>Discount</span>
-
-                <span>
-
-                  −{currency}{' '}
-                  {(Number(discount) || 0).toFixed(2)}
 
                 </span>
 
@@ -1116,7 +1013,7 @@ export const InvoiceBuilder: React.FC<
 
               type="button"
 
-              disabled={disabled || !diagnosisSaved}
+              disabled={disabled || (!invoiceOnly && !billingOnly && !diagnosisSaved)}
 
               onClick={generateInvoice}
 
@@ -1148,7 +1045,7 @@ export const InvoiceBuilder: React.FC<
 
             </div>
 
-            <p className="break-all text-sm">
+            <p className="break-all font-mono text-sm font-semibold text-emerald-950">
 
               {invoice.invoiceNumber}
 

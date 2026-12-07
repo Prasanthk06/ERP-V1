@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter } from 'react-router-dom';
@@ -55,13 +55,14 @@ describe('Admin CRM Protection and Customer Filtering', () => {
     } } });
     const invoice = { id: 'invoice-1', invoiceNumber: 'INV-TEST-001', status: 'SENT', currency: 'USD',
       totalAmount: '42.00', createdAt: '2026-12-01T12:00:00Z', dueDate: null };
-    const supportSessions = [{ id: 'case-1', status: 'ACTIVE', category: 'PRINTER', issue: 'Printer stalled',
+    const supportSessions = [{ id: 'case-1', status: 'CLOSED', category: 'PRINTER', issue: 'Printer stalled',
       customer: { customerNumber: 1000001 }, invoices: [invoice] }];
     vi.spyOn(apiClient, 'get').mockImplementation(async (url: string) => {
       if (url === '/admin/customers') return { data: { data: [
         { id: 'marcus', name: 'Marcus Vance', company: 'Acme', supportSessions: [] },
         { id: 'claire', name: 'Claire Takahashi', company: 'Veridian', supportSessions },
       ] } };
+      if (url === '/admin/customers/marcus') return { data: { data: { supportSessions: [] } } };
       if (url === '/admin/customers/claire') return { data: { data: { supportSessions } } };
       if (url === '/admin/dashboard') return { data: { data: { queue: [], sessions: [], technicians: [] } } };
       return { data: { data: [] } };
@@ -86,6 +87,15 @@ describe('Admin CRM Protection and Customer Filtering', () => {
     await user.click(screen.getByRole('button', { name: 'Inspect' }));
     expect(await screen.findByText('INV-TEST-001')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Generate New Invoice' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: 'Back to Customers' }));
+    await user.clear(screen.getByLabelText(/Search customers/i));
+    const customer = await screen.findByText('Marcus Vance');
+    const row = customer.closest('tr');
+    await user.click(within(row!).getByRole('button', { name: 'Inspect' }));
+    await screen.findByText('No invoices recorded.');
+    await user.click(screen.getByRole('button', { name: 'Generate New Invoice' }));
+    expect(screen.getByRole('button', { name: /^Generate Invoice$/i })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Save Resolution' })).not.toBeInTheDocument();
   }, 25000);
 
   it('opens the employee customer directory and starts an invoice for an assigned case', async () => {

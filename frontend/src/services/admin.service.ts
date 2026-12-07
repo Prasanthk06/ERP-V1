@@ -90,7 +90,7 @@ function mapInvoiceStatusToPaymentStatus(status: string): PaymentStatus {
   }
 }
 
-async function fetchAgentWorkspaceSnapshot(): Promise<{
+async function fetchAgentWorkspaceSnapshot(includeBilling = false): Promise<{
   queue: BackendAgentSession[];
   sessions: BackendAgentSession[];
 }> {
@@ -107,12 +107,15 @@ async function fetchAgentWorkspaceSnapshot(): Promise<{
       ApiResponse<{
         queue: BackendAgentSession[];
         sessions: BackendAgentSession[];
+        billingSessions?: BackendAgentSession[];
       }>
     >('/admin/dashboard');
 
     return {
       queue: data.data.queue ?? [],
-      sessions: data.data.sessions ?? [],
+      sessions: includeBilling
+        ? [...(data.data.billingSessions ?? []), ...(data.data.sessions ?? []).slice(0, 30)]
+        : data.data.sessions ?? [],
     };
 
   }
@@ -291,7 +294,8 @@ export const adminService = {
         .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       const latest = invoices[0];
       const label = customer.customerNumber ? `Customer #${customer.customerNumber}` : 'Customer';
-      const hasHandledCase = customer.supportSessions.some((session) => ['ACTIVE', 'CLOSED'].includes(session.status));
+      const supportCases = customer.supportSessions.filter((session) => session.status !== 'BILLING');
+      const hasHandledCase = supportCases.some((session) => ['ACTIVE', 'CLOSED'].includes(session.status));
       return {
         id: customer.id,
         fullName: customer.name || label,
@@ -303,7 +307,7 @@ export const adminService = {
         totalSpent: invoices.filter((invoice) => invoice.status === 'PAID' && invoice.currency === latest?.currency)
           .reduce((total, invoice) => total + Number(invoice.totalAmount), 0),
         currency: latest?.currency || 'USD',
-        onboardingStatus: hasHandledCase ? 'completed' : customer.supportSessions.length ? 'in_progress' : 'not_started',
+        onboardingStatus: hasHandledCase ? 'completed' : supportCases.length ? 'in_progress' : 'not_started',
         latestPaymentStatus: latest ? mapInvoiceStatusToPaymentStatus(latest.status) : 'order_creation',
         purchasedServiceIds: [...new Set(customer.supportSessions.flatMap((session) => session.category ? [session.category] : []))],
       };
@@ -331,8 +335,8 @@ export const adminService = {
       );
     }
 
-    const { sessions } = await fetchAgentWorkspaceSnapshot();
-    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 30));
+    const { sessions } = await fetchAgentWorkspaceSnapshot(true);
+    const detailed = await fetchSessionsWithInvoices(sessions);
 
     const orders: OrderRecord[] = detailed.flatMap((s) =>
       (s.invoices ?? []).map((inv) => ({
@@ -343,7 +347,7 @@ export const adminService = {
         customerEmail: s.customer.email || '—',
         companyName: `Customer #${s.customer.customerNumber}`,
         serviceId: s.category,
-        serviceName: `${s.category} Technical Support`,
+        serviceName: s.status === 'BILLING' ? 'Direct billing' : `${s.category} Technical Support`,
         subtotal: Number(inv.subtotal),
         taxAmount: Number(inv.taxAmount),
         discount: Number(inv.discount ?? 0),
@@ -384,8 +388,8 @@ export const adminService = {
       );
     }
 
-    const { sessions } = await fetchAgentWorkspaceSnapshot();
-    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 30));
+    const { sessions } = await fetchAgentWorkspaceSnapshot(true);
+    const detailed = await fetchSessionsWithInvoices(sessions);
 
     const payments: PaymentTransaction[] = detailed.flatMap((s) =>
       (s.invoices ?? []).map((inv) => ({
@@ -396,7 +400,7 @@ export const adminService = {
         customerId: s.customer.id ?? `cust-${s.customer.customerNumber}`,
         customerName: s.customer.name || `Customer #${s.customer.customerNumber}`,
         customerEmail: s.customer.email || '—',
-        serviceName: `${s.category} Technical Support`,
+        serviceName: s.status === 'BILLING' ? 'Direct billing' : `${s.category} Technical Support`,
         amount: Number(inv.totalAmount),
         currency: inv.currency,
         provider: inv.paymentUrl ? 'paypal' : 'unconfirmed',

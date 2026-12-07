@@ -986,7 +986,7 @@ export const InvoicePage: React.FC = () => {
                 </p>
 
                 <p className="mt-0.5 text-slate-600">
-                  Category: {invoice.supportSession.category}
+                  Category: {invoice.supportSession.category || 'Direct billing'}
                 </p>
 
                 <p className="mt-0.5 text-slate-600">
@@ -1038,7 +1038,7 @@ export const InvoicePage: React.FC = () => {
 
             {/* TECHNICAL DIAGNOSIS */}
 
-            <section className="mt-7 rounded-sm border border-slate-200 bg-slate-50/80 p-4">
+            {invoice.supportSession.diagnosis && <section className="mt-7 rounded-sm border border-slate-200 bg-slate-50/80 p-4">
 
               <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                 Technical Diagnosis
@@ -1048,7 +1048,7 @@ export const InvoicePage: React.FC = () => {
                 {invoice.supportSession.diagnosis}
               </p>
 
-            </section>
+            </section>}
 
             {/* INVOICE ITEMS */}
 
@@ -1241,7 +1241,7 @@ export const InvoicePage: React.FC = () => {
 
                   <p>
                     <strong>Support Discipline:</strong>{' '}
-                    {invoice.supportSession.category}
+                    {invoice.supportSession.category || 'Direct billing'}
                   </p>
 
                 </div>

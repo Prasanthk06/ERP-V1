@@ -353,6 +353,28 @@ const errorMessage = isAdmin
   const completionRate =
     sessions.length > 0 ? Math.round((closedSessions.length / sessions.length) * 100) : 0;
 
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const cardTrends = Array.from({ length: 7 }, (_, index) => {
+    const start = new Date(today);
+    start.setDate(today.getDate() - 6 + index);
+    const end = new Date(start);
+    end.setDate(start.getDate() + 1);
+    const isInDay = (timestamp?: string | null) => {
+      const time = timestamp ? Date.parse(timestamp) : NaN;
+      return time >= +start && time < +end;
+    };
+    return [
+      closedSessions.filter((session) => isInDay(session.closedAt)).length,
+      sessions.flatMap((session) => session.invoices ?? []).filter((invoice) => invoice.status === 'PAID' && isInDay(invoice.paidAt)).length,
+      activeSessions.filter((session) => isInDay(session.createdAt)).length,
+      isAdmin ? queue.filter((session) => isInDay(session.createdAt)).length
+        : new Set(sessions.filter((session) => isInDay(session.createdAt)).map((session) => session.customer.customerNumber)).size,
+    ];
+  });
+  const trendColors = ['#00b9e5', '#c653d9', '#29ae6a', '#e89e23'];
+  const trendLabels = ['Completed cases', 'Paid invoices in loaded cases', 'Opened cases still active', isAdmin ? 'Opened cases still pending' : 'Customers with cases opened'];
+
   const statistics = [
     {
       code: '01',
@@ -549,25 +571,33 @@ const errorMessage = isAdmin
 
       {/* VENTO BENTO KPI CARDS */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {statistics.map((stat) => {
+        {statistics.map((stat, index) => {
+          const trend = cardTrends.map((day) => day[index]);
+          const peak = Math.max(1, ...trend);
           const Icon = stat.icon;
           const isUnavailable = isLoading || isError;
 
           return (
             <div
               key={stat.title}
-              className="group relative overflow-hidden rounded-[20px] border border-[#E8EDF4] bg-white p-5 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)] transition-all duration-150 hover:border-slate-300 hover:shadow-md"
+              className="group relative overflow-hidden rounded-xl border border-[#e9eaf2] bg-white p-5 shadow-[0_8px_28px_rgba(36,48,75,0.06)] transition-shadow duration-150 hover:shadow-md"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <span className={`h-2 w-2 rounded-full ${stat.dotColor}`} aria-hidden="true" />
                   <h2 className="text-xs font-semibold text-slate-600">{stat.title}</h2>
                 </div>
-                <div
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${stat.iconBox}`}
-                >
-                  <Icon className="h-4 w-4" aria-hidden="true" />
-                </div>
+                {trend.some(Boolean) && !isUnavailable ? (
+                  <div role="img" aria-label={trendLabels[index] + ' by day over the last seven days'}
+                    title={trendLabels[index] + ' · Last seven days'} className="flex h-8 w-14 shrink-0 items-end justify-end gap-0.5">
+                    {trend.map((count, day) => <span key={day} aria-hidden="true" className="w-1.5 rounded-t-sm"
+                      style={{ backgroundColor: trendColors[index], height: count ? Math.max(10, count / peak * 100) + '%' : '2px', opacity: count ? 1 : 0.19 }} />)}
+                  </div>
+                ) : (
+                  <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border ${stat.iconBox}`}>
+                    <Icon className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                )}
               </div>
 
               <div className="mt-4 flex items-baseline justify-between gap-2">
@@ -593,8 +623,8 @@ const errorMessage = isAdmin
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                   <div
-                    className={`h-full rounded-full transition-all duration-300 ${stat.progressColor}`}
-                    style={{ width: `${isUnavailable ? 0 : stat.progressPercent}%` }}
+                    className="h-full rounded-full transition-all duration-300"
+                    style={{ width: `${isUnavailable ? 0 : stat.progressPercent}%`, backgroundColor: trendColors[index] }}
                   />
                 </div>
               </div>
@@ -605,7 +635,8 @@ const errorMessage = isAdmin
 
 
       {/* REAL-TIME ANALYTICS TELEMETRY */}
-      <SupportAnalyticsCharts queue={queue} sessions={sessions} />
+      <SupportAnalyticsCharts queue={queue} sessions={sessions}
+        onInspect={(id) => setSelectedSession([...queue, ...sessions].find((record) => record.id === id) ?? null)} />
 
       {/* QUEUE & ACTIVE SESSIONS */}
       <div className={`grid gap-6 lg:items-start ${ isAdmin ? 'lg:grid-cols-2' : 'grid-cols-1'}`}>

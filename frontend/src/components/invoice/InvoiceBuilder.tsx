@@ -22,6 +22,8 @@ import { Button } from '@/components/ui/Button';
 import { invoiceService } from '@/services/invoice.service';
 
 import type {
+  DurationUnit,
+  InvoiceExpiry,
   Invoice,
   InvoiceItemInput,
   PublishedInvoice,
@@ -37,6 +39,9 @@ interface InvoiceBuilderProps {
   onInvoiceChanged?: () => void;
   customerName: string;
   existingDiagnosis?: string | null;
+  existingIssue?: string | null;
+  onInvoiceGenerated?: () => void;
+  draftsOnly?: boolean;
 }
 
 const inputClass =
@@ -64,14 +69,20 @@ export const InvoiceBuilder: React.FC<
   customerNumber,
   customerName,
   existingDiagnosis,
+  existingIssue,
+  onInvoiceGenerated,
+  draftsOnly = false,
 }) => {
 
+  const [technicalIssue, setTechnicalIssue] = useState(existingIssue ?? '');
+  const [durationValue, setDurationValue] = useState(1);
+  const [durationUnit, setDurationUnit] = useState<DurationUnit>('HOURS');
   const [diagnosis, setDiagnosis] = useState(
     existingDiagnosis ?? ''
   );
 
   const [diagnosisSaved, setDiagnosisSaved] =
-    useState(false);
+    useState(Boolean(existingDiagnosis?.trim()));
 
   // ==================== BILLING COUNTRY ====================
 
@@ -99,8 +110,28 @@ export const InvoiceBuilder: React.FC<
   const [notes, setNotes] = useState('');
   const [validity, setValidity] = useState('30');
   const [validityUnit, setValidityUnit] = useState<'minutes' | 'hours' | 'days'>('days');
+  const maxValidity = { minutes: 43200, hours: 720, days: 30 }[validityUnit];
   const paymentValidityMinutes = Number(validity) * ({ minutes: 1, hours: 60, days: 1440 }[validityUnit]);
   const validTimer = /^\d+$/.test(validity) && Number.isSafeInteger(paymentValidityMinutes) && paymentValidityMinutes >= 1 && paymentValidityMinutes <= 43200;
+
+  function restoreValidity(minutes?: number) {
+    const value = minutes ?? 43200;
+    if (value % 1440 === 0) {
+      setValidityUnit('days');
+      setValidity(String(value / 1440));
+    } else if (value % 60 === 0) {
+      setValidityUnit('hours');
+      setValidity(String(value / 60));
+    } else {
+      setValidityUnit('minutes');
+      setValidity(String(value));
+    }
+  }
+
+  function notifyInvoiceChanged() {
+    onInvoiceChanged?.();
+    if (onInvoiceGenerated !== onInvoiceChanged) onInvoiceGenerated?.();
+  }
 
   const [invoice, setInvoice] =
     useState<Invoice | null>(null);
@@ -137,7 +168,10 @@ export const InvoiceBuilder: React.FC<
               throw new Error('Invoice does not belong to this customer.');
             }
             if (!cancelled) {
+              if (draft.status === "CANCELLED") throw new Error("Invoice was cancelled.");
               setInvoice(draft);
+              restoreValidity(draft.paymentValidityMinutes);
+              setTechnicalIssue(draft.technicalIssue ?? existingIssue ?? "");
               setDiagnosis(draft.serviceDiagnosis ?? '');
               setDiagnosisSaved(true);
             }
@@ -150,9 +184,10 @@ export const InvoiceBuilder: React.FC<
             sessionId
           );
 
-        const existing = session.invoices?.find(
-          item => item.status !== 'CANCELLED'
-        );
+        const existing = session.invoices?.find(item => item.status === 'DRAFT')
+          ?? session.invoices?.find(item => item.status !== 'CANCELLED');
+        // Do not permit a second invoice when a published one already exists,
+        // even when the caller requests draftsOnly.
 
         const savedInvoice = existing
           ? await invoiceService.getById(existing.id)
@@ -160,10 +195,12 @@ export const InvoiceBuilder: React.FC<
 
         if (cancelled) return;
 
-        setDiagnosis(session.diagnosis ?? '');
+        setTechnicalIssue(session.issue ?? existingIssue ?? '');
+        setDiagnosis(savedInvoice?.serviceDiagnosis ?? session.diagnosis ?? '');
+        if (savedInvoice) restoreValidity(savedInvoice.paymentValidityMinutes);
 
         setDiagnosisSaved(
-          Boolean(session.diagnosis?.trim())
+          Boolean((savedInvoice?.serviceDiagnosis ?? session.diagnosis)?.trim())
         );
 
         setInvoice(savedInvoice);
@@ -185,13 +222,22 @@ export const InvoiceBuilder: React.FC<
 
     }
 
+    setLoading(true);
+    setLoadFailed(false);
+    setError(null);
+    setInvoice(null);
+    setPublished(null);
+    setDiagnosis(existingDiagnosis ?? "");
+    setDiagnosisSaved(Boolean(existingDiagnosis?.trim()));
+    setTechnicalIssue(existingIssue ?? "");
+    restoreValidity();
     void load();
 
     return () => {
       cancelled = true;
     };
 
-  }, [sessionId, customerId, draftInvoiceId]);
+  }, [sessionId, customerId, draftInvoiceId, draftsOnly]);
 
   // ==================== PREVIEW TOTALS ====================
 
@@ -335,6 +381,14 @@ export const InvoiceBuilder: React.FC<
 
     setError(null);
 
+    if (technicalIssue.trim().length > 0 && technicalIssue.trim().length < 3) {
+      setError('Technical issue must contain at least 3 characters.');
+      return;
+    }
+    if (!Number.isInteger(durationValue) || durationValue < 1 || durationValue > 365) {
+      setError('Enter a service duration between 1 and 365.');
+      return;
+    }
     if (!diagnosisSaved) {
 
       setError('Save the technical diagnosis first.');
@@ -431,6 +485,10 @@ export const InvoiceBuilder: React.FC<
 
         discount,
 
+        technicalIssue: technicalIssue.trim() || undefined,
+        resolutionSummary: diagnosis.trim(),
+        durationValue,
+        durationUnit,
         notes: notes.trim(),
         paymentValidityMinutes,
       };
@@ -444,7 +502,7 @@ export const InvoiceBuilder: React.FC<
           });
 
       setInvoice(result);
-      onInvoiceChanged?.();
+      notifyInvoiceChanged();
 
       toast.success(
         'Draft invoice generated successfully.'
@@ -471,6 +529,7 @@ export const InvoiceBuilder: React.FC<
     if (
       !invoice ||
       invoice.status !== 'DRAFT' ||
+      !validTimer ||
       busyRef.current ||
       disabled
     ) return;
@@ -483,8 +542,11 @@ export const InvoiceBuilder: React.FC<
 
     try {
 
-      const result =
-        await invoiceService.publish(invoice.id);
+      const expiry: InvoiceExpiry = {
+        value: Number(validity),
+        unit: ({ minutes: 'MINUTES', hours: 'HOURS', days: 'DAYS' } as const)[validityUnit],
+      };
+      const result = await invoiceService.publish(invoice.id, expiry);
 
       setPublished(result);
 
@@ -494,12 +556,18 @@ export const InvoiceBuilder: React.FC<
               ...previous,
               status: result.status,
               paymentUrl: result.paymentUrl,
-              publicTokenExpiresAt: result.expiresAt ?? result.publicTokenExpiresAt,
+              dueDate: result.dueDate,
+              expiresAt: result.expiresAt,
+              paymentValidityMinutes: result.paymentValidityMinutes ?? paymentValidityMinutes,
+              publicTokenExpiresAt: result.publicTokenExpiresAt ?? result.expiresAt,
+              paymentAvailable: result.paymentAvailable,
+              paymentExpired: result.paymentExpired,
+              sentAt: result.sentAt,
             }
           : null
       );
 
-      onInvoiceChanged?.();
+      notifyInvoiceChanged();
       toast.success('Customer invoice link generated.');
 
     } catch (err) {
@@ -562,6 +630,15 @@ export const InvoiceBuilder: React.FC<
 
         </p>
 
+        <label className="mt-4 block text-sm font-semibold">
+          Technical issue (optional)
+          <textarea rows={2} maxLength={5000} value={technicalIssue}
+            disabled={disabled || locked}
+            placeholder="Describe the customer's technical problem..."
+            onChange={event => setTechnicalIssue(event.target.value)}
+            className={`${inputClass} mt-2`} />
+        </label>
+        <label className="mt-4 block text-sm font-semibold">Technical diagnosis and resolution</label>
         <textarea
 
           rows={4}
@@ -759,6 +836,22 @@ export const InvoiceBuilder: React.FC<
 
               </div>
 
+              <div className="grid grid-cols-2 gap-4">
+                <label className="block text-sm font-semibold">Service duration
+                  <input type="number" min={1} max={365} step={1}
+                    value={durationValue} disabled={disabled} className={`${inputClass} mt-2`}
+                    onChange={event => setDurationValue(Number(event.target.value))} />
+                </label>
+                <label className="block text-sm font-semibold">Duration unit
+                  <select value={durationUnit} disabled={disabled} className={`${inputClass} mt-2`}
+                    onChange={event => setDurationUnit(event.target.value as DurationUnit)}>
+                    <option value="HOURS">Hours</option>
+                    <option value="DAYS">Days</option>
+                    <option value="MONTHS">Months</option>
+                  </select>
+                </label>
+              </div>
+              <p className="text-xs text-slate-500">Service duration is separate from payment link validity.</p>
               <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-700">
 
                 <CheckCircle2 className="h-4 w-4" />
@@ -1031,7 +1124,7 @@ export const InvoiceBuilder: React.FC<
                 Payment link validity
               </label>
               <div className="grid grid-cols-2 gap-3">
-                <input id="invoice-validity" type="number" min={1} step={1}
+                <input id="invoice-validity" type="number" min={1} max={maxValidity} step={1}
                   value={validity} disabled={disabled} className={inputClass}
                   onChange={event => setValidity(event.target.value)} />
                 <select aria-label="Payment validity unit" value={validityUnit}
@@ -1241,13 +1334,33 @@ export const InvoiceBuilder: React.FC<
 
             </div>
 
+            {invoice.status !== 'DRAFT' && (invoice.expiresAt || invoice.publicTokenExpiresAt || invoice.dueDate) && (
+              <p className="text-sm">Payment deadline: {new Date((invoice.expiresAt || invoice.publicTokenExpiresAt || invoice.dueDate)!).toLocaleString()}</p>
+            )}
+            {invoice.notes && <p className="whitespace-pre-wrap break-words text-sm">{invoice.notes}</p>}
             {invoice.status === 'DRAFT' && (
-
+              <div className="space-y-3">
+                <fieldset className="space-y-2 border border-slate-200 bg-white p-4">
+                  <legend className="px-1 text-sm font-semibold">Payment link validity after publishing</legend>
+                  <div className="grid grid-cols-2 gap-3">
+                    <input aria-label="Publication validity" type="number" min={1} max={maxValidity} step={1}
+                      value={validity} disabled={disabled} className={inputClass}
+                      onChange={event => setValidity(event.target.value)} />
+                    <select aria-label="Publication validity unit" value={validityUnit} disabled={disabled} className={inputClass}
+                      onChange={event => setValidityUnit(event.target.value as typeof validityUnit)}>
+                      <option value="minutes">Minutes</option>
+                      <option value="hours">Hours</option>
+                      <option value="days">Days</option>
+                    </select>
+                  </div>
+                  <p className="text-xs text-slate-600">Countdown starts on publication. Maximum 30 days.</p>
+                  {!validTimer && <p className="text-xs text-red-700">Enter a valid duration.</p>}
+                </fieldset>
               <Button
 
                 type="button"
 
-                disabled={disabled}
+                disabled={disabled || !validTimer}
 
                 onClick={publishInvoice}
 
@@ -1258,6 +1371,7 @@ export const InvoiceBuilder: React.FC<
                   : 'Publish Invoice'}
 
               </Button>
+              </div>
 
             )}
 

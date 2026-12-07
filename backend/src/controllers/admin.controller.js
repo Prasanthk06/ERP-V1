@@ -1,12 +1,15 @@
 import bcrypt from "bcryptjs";
 import { z } from "zod";
+
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+
 import {
     assignSessionManually,
     getTechnicianRoster,
-    sessionOverviewSelect,
+    getSupportMetrics,
+    sessionOverviewSelect
 } from "../services/dispatch.service.js";
 
 import {
@@ -14,38 +17,26 @@ import {
     escapeSlackText
 } from "../services/slack.service.js";
 
+// ==================== VALIDATION SCHEMAS ====================
 
 const createStaffSchema = z.object({
 
     name: z.string()
         .trim()
         .min(2)
-        .max(100),
+        .max(120),
 
     email: z.string()
         .trim()
-        .max(254)
         .email()
+        .max(254)
         .transform(value => value.toLowerCase()),
 
     password: z.string()
-
-        .min(
-            15,
-            "Password must be at least 15 characters"
-        )
-
+        .min(15, "Password must be at least 15 characters")
         .refine(
-            value => Buffer.byteLength(
-                value,
-                "utf8"
-            ) <= 72,
+            value => Buffer.byteLength(value, "utf8") <= 72,
             "Password is too long"
-        )
-
-        .refine(
-            value => !value.includes("\0"),
-            "Invalid password"
         ),
 
     role: z.enum([
@@ -61,19 +52,6 @@ const createStaffSchema = z.object({
 
 }).strict();
 
-
-const assignSessionSchema = z.object({
-
-    agentId: z.string().uuid().optional(),
-
-    superTechnicianId:
-        z.string().uuid().nullable().optional(),
-
-    force: z.literal(false).optional(),
-
-}).strict();
-
-
 const staffStatusSchema = z.object({
 
     active: z.boolean().optional(),
@@ -86,176 +64,442 @@ const staffStatusSchema = z.object({
 
 }).strict().refine(
 
-    value =>
-        value.active !== undefined ||
-        value.maxConcurrentCalls !== undefined,
+    data => Object.keys(data).length > 0,
 
-    {
-        message: "At least one update field is required"
+    "At least one staff field is required"
+
+);
+
+const updateCustomerSchema = z.object({
+
+    name: z.string()
+        .trim()
+        .min(2)
+        .max(120)
+        .optional(),
+
+    email: z.string()
+        .trim()
+        .email()
+        .max(254)
+        .optional(),
+
+    phone: z.string()
+        .trim()
+        .min(7)
+        .max(25)
+        .optional(),
+
+    company: z.string()
+        .trim()
+        .max(150)
+        .optional()
+
+}).strict().refine(
+
+    data => Object.keys(data).length > 0,
+
+    "At least one customer field is required"
+
+);
+
+const assignSessionSchema = z.object({
+
+    agentId: z.string()
+        .uuid()
+        .optional(),
+
+    superTechnicianId: z.string()
+        .uuid()
+        .nullable()
+        .optional()
+
+}).strict();
+
+// ==================== COMMON HELPERS ====================
+
+function validateId(value, label = "ID") {
+
+    const parsed = z.string()
+        .uuid()
+        .safeParse(value);
+
+    if (!parsed.success) {
+
+        throw new ApiError(
+            400,
+            `Invalid ${label}`
+        );
+
+    }
+
+    return parsed.data;
+
+}
+
+const staffRoles = [
+    "AGENT",
+    "SUPER_TECHNICIAN"
+];
+
+const staffSelect = {
+
+    id: true,
+    name: true,
+    email: true,
+    role: true,
+    active: true,
+    maxConcurrentCalls: true,
+    lastAssignedAt: true,
+    removedAt: true,
+    createdAt: true
+
+};
+
+const customerInvoiceSelect = {
+
+    id: true,
+    invoiceNumber: true,
+    source: true,
+    status: true,
+    currency: true,
+    billingCountry: true,
+    totalAmount: true,
+    supportSessionId: true,
+    customerId: true,
+    paymentValidityMinutes: true,
+    publicTokenExpiresAt: true,
+    publicTokenRevokedAt: true,
+    createdAt: true,
+    sentAt: true,
+    paidAt: true,
+    dueDate: true
+
+};
+
+// ==================== ADMIN DASHBOARD ====================
+
+export const getDashboard = asyncHandler(
+
+    async (req, res) => {
+
+        const [
+
+            totalCustomers,
+
+            totalOrders,
+
+            paidOrders,
+
+            pendingOrders,
+
+            activeSessions,
+
+            pendingSessions,
+
+            completedSessions,
+
+            queue,
+
+            sessions,
+
+            technicians,
+
+            metrics
+
+        ] = await Promise.all([
+
+            prisma.customer.count(),
+
+            prisma.order.count(),
+
+            prisma.order.count({
+                where: {
+                    status: "PAID"
+                }
+            }),
+
+            prisma.order.count({
+                where: {
+                    status: "PENDING"
+                }
+            }),
+
+            prisma.supportSession.count({
+                where: {
+                    status: "ACTIVE"
+                }
+            }),
+
+            prisma.supportSession.count({
+                where: {
+                    status: "PENDING"
+                }
+            }),
+
+            prisma.supportSession.count({
+                where: {
+                    status: "CLOSED"
+                }
+            }),
+
+            prisma.supportSession.findMany({
+
+                where: {
+                    status: "PENDING"
+                },
+
+                select: sessionOverviewSelect,
+
+                orderBy: {
+                    createdAt: "asc"
+                },
+
+                take: 100
+
+            }),
+
+            prisma.supportSession.findMany({
+
+                select: sessionOverviewSelect,
+
+                orderBy: {
+                    createdAt: "desc"
+                },
+
+                take: 100
+
+            }),
+
+            getTechnicianRoster(prisma),
+
+            getSupportMetrics()
+
+        ]);
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: {
+
+                totalCustomers,
+
+                totalOrders,
+
+                paidOrders,
+
+                pendingOrders,
+
+                activeSessions,
+
+                pendingSessions,
+
+                completedSessions,
+
+                queue,
+
+                sessions,
+
+                technicians,
+
+                metrics
+
+            }
+
+        });
+
     }
 
 );
 
+// ==================== GET TECHNICIANS ====================
 
-// ==================== DASHBOARD & DISPATCH OVERVIEW ====================
+export const getTechnicians = asyncHandler(
 
-export const getDashboard = asyncHandler(async (req, res) => {
-    const [
-        totalCustomers,
-        totalOrders,
-        pendingCount,
-        activeCount,
-        closedCount,
-        revenueAgg,
-        queue,
-        sessions,
-        technicians,
-    ] = await Promise.all([
-        prisma.customer.count(),
-        prisma.order.count(),
-        prisma.supportSession.count({ where: { status: "PENDING" } }),
-        prisma.supportSession.count({ where: { status: "ACTIVE" } }),
-        prisma.supportSession.count({ where: { status: "CLOSED" } }),
-        prisma.payment.aggregate({
-            where: { status: "COMPLETED" },
-            _sum: { amount: true },
-        }),
-        prisma.supportSession.findMany({
-            where: {
-                status: "PENDING",
-                guestTokenExpiresAt: { gt: new Date() },
-            },
-            select: sessionOverviewSelect,
-            orderBy: { createdAt: "asc" },
-            take: 100,
-        }),
-        prisma.supportSession.findMany({
-            where: { status: { in: ["ACTIVE", "CLOSED"] } },
-            select: sessionOverviewSelect,
-            orderBy: { createdAt: "desc" },
-            take: 100,
-        }),
-        getTechnicianRoster(prisma),
-    ]);
-
-    res.status(200).json({
-        success: true,
-        data: {
-            kpis: {
-                totalCustomers,
-                totalOrders,
-                pendingCount,
-                activeCount,
-                closedCount,
-                totalRevenue: Number(revenueAgg._sum.amount ?? 0),
-            },
-            queue,
-            sessions,
-            technicians,
-        },
-    });
-});
-
-// ==================== TECHNICIAN ROSTER & MANAGEMENT ====================
-
-export const getTechnicians = asyncHandler(async (req, res) => {
-    const roster = await getTechnicianRoster(prisma);
-    res.status(200).json({
-        success: true,
-        data: roster,
-    });
-});
-
-export const createStaffAccount = asyncHandler(async (req, res) => {
-    const parsed = createStaffSchema.safeParse(req.body);
-    if (!parsed.success) {
-        throw new ApiError(400, parsed.error.issues[0]?.message || "Invalid staff details");
-    }
-
-    const { name, email, password, role, maxConcurrentCalls } = parsed.data;
-    const normalizedEmail = email.toLowerCase();
-
-    const existing = await prisma.user.findUnique({ where: { email: normalizedEmail } });
-    if (existing) {
-        throw new ApiError(409, "An account with this email already exists");
-    }
-
-    const passwordHash = await bcrypt.hash(password, 12);
-    const created = await prisma.user.create({
-        data: {
-            name,
-            email: normalizedEmail,
-            passwordHash,
-            role,
-            active: true,
-            maxConcurrentCalls: maxConcurrentCalls ?? (role === "AGENT" ? 2 : 10),
-        },
-        select: {
-            id: true,
-            name: true,
-            email: true,
-            role: true,
-            active: true,
-            maxConcurrentCalls: true,
-            createdAt: true,
-        },
-    });
-
-    console.info("[SECURITY] Staff account created", {
-
-    administratorId: req.user.id,
-
-    staffId: created.id,
-
-    role: created.role,
-
-    timestamp: new Date().toISOString()
-
-   });
-
-    res.status(201).json({
-        success: true,
-        message: "Staff account created successfully",
-        data: created,
-    });
-});
-
-
-// ==================== UPDATE STAFF ACCOUNT ====================
-
-export const updateStaffAccountStatus = asyncHandler(
     async (req, res) => {
 
-        const idResult = z.string().uuid().safeParse(
-            req.params.id
-        );
+        const technicians =
+            await getTechnicianRoster(prisma);
 
-        if (!idResult.success) {
+        return res.status(200).json({
+
+            success: true,
+
+            data: technicians
+
+        });
+
+    }
+
+);
+
+// ==================== CREATE STAFF ACCOUNT ====================
+
+export const createStaffAccount = asyncHandler(
+
+    async (req, res) => {
+
+        if (
+            String(req.body?.role ?? "")
+                .toUpperCase() === "ADMIN"
+        ) {
 
             throw new ApiError(
-                400,
-                "Invalid employee ID"
+                403,
+                "Administrators cannot create another Admin account."
             );
 
         }
 
-        const parsed = staffStatusSchema.safeParse(
-            req.body
-        );
+        const parsed =
+            createStaffSchema.safeParse(req.body);
 
         if (!parsed.success) {
 
             throw new ApiError(
+
                 400,
+
                 parsed.error.issues[0]?.message ||
-                "Invalid update payload"
+                "Invalid staff details"
+
             );
 
         }
 
-        const staffId = idResult.data;
+        const {
 
-        // Prevent modification of the acting account.
+            name,
+
+            email,
+
+            password,
+
+            role,
+
+            maxConcurrentCalls = 2
+
+        } = parsed.data;
+
+        const existing =
+            await prisma.user.findUnique({
+
+                where: {
+                    email
+                },
+
+                select: {
+                    id: true
+                }
+
+            });
+
+        if (existing) {
+
+            throw new ApiError(
+                409,
+                "An account with this email already exists"
+            );
+
+        }
+
+        const passwordHash =
+            await bcrypt.hash(password, 12);
+
+        let created;
+
+        try {
+
+            created = await prisma.user.create({
+
+                data: {
+
+                    name,
+
+                    email,
+
+                    passwordHash,
+
+                    role,
+
+                    active: true,
+
+                    maxConcurrentCalls
+
+                },
+
+                select: staffSelect
+
+            });
+
+        } catch (error) {
+
+            if (error.code === "P2002") {
+
+                throw new ApiError(
+                    409,
+                    "An account with this email already exists"
+                );
+
+            }
+
+            throw error;
+
+        }
+
+        console.info("[SECURITY] Staff account created", {
+
+            administratorId: req.user.id,
+
+            staffId: created.id,
+
+            role: created.role,
+
+            timestamp: new Date().toISOString()
+
+        });
+
+        return res.status(201).json({
+
+            success: true,
+
+            message: "Staff account created successfully",
+
+            data: created
+
+        });
+
+    }
+
+);
+
+// ==================== UPDATE STAFF ACCOUNT ====================
+
+export const updateStaffAccountStatus = asyncHandler(
+
+    async (req, res) => {
+
+        const staffId = validateId(
+            req.params.id,
+            "employee ID"
+        );
+
+        const parsed =
+            staffStatusSchema.safeParse(req.body);
+
+        if (!parsed.success) {
+
+            throw new ApiError(
+
+                400,
+
+                parsed.error.issues[0]?.message ||
+                "Invalid update payload"
+
+            );
+
+        }
 
         if (staffId === req.user.id) {
 
@@ -266,36 +510,35 @@ export const updateStaffAccountStatus = asyncHandler(
 
         }
 
-        // ==================== SECURE STAFF UPDATE ====================
-
         const updated = await prisma.$transaction(
+
             async tx => {
 
-                const staff =
-                    await tx.user.findFirst({
+                const staff = await tx.user.findFirst({
 
-                        where: {
+                    where: {
 
-                            id: staffId,
+                        id: staffId,
 
-                            role: {
-                                in: [
-                                    "AGENT",
-                                    "SUPER_TECHNICIAN"
-                                ]
-                            }
+                        removedAt: null,
 
-                        },
-
-                        select: {
-
-                            id: true,
-                            active: true,
-                            role: true
-
+                        role: {
+                            in: staffRoles
                         }
 
-                    });
+                    },
+
+                    select: {
+
+                        id: true,
+
+                        active: true,
+
+                        role: true
+
+                    }
+
+                });
 
                 if (!staff) {
 
@@ -306,6 +549,48 @@ export const updateStaffAccountStatus = asyncHandler(
 
                 }
 
+                // Prevent disabling staff while
+                // they are handling active sessions.
+
+                if (parsed.data.active === false) {
+
+                    const activeSessions =
+                        await tx.supportSession.count({
+
+                            where: {
+
+                                status: "ACTIVE",
+
+                                OR: [
+
+                                    {
+                                        agentId: staffId
+                                    },
+
+                                    {
+                                        superTechnicianId: staffId
+                                    }
+
+                                ]
+
+                            }
+
+                        });
+
+                    if (activeSessions > 0) {
+
+                        throw new ApiError(
+
+                            409,
+
+                            "Complete the employee's active support sessions before disabling the account."
+
+                        );
+
+                    }
+
+                }
+
                 const result =
                     await tx.user.updateMany({
 
@@ -313,11 +598,10 @@ export const updateStaffAccountStatus = asyncHandler(
 
                             id: staffId,
 
+                            removedAt: null,
+
                             role: {
-                                in: [
-                                    "AGENT",
-                                    "SUPER_TECHNICIAN"
-                                ]
+                                in: staffRoles
                             }
 
                         },
@@ -326,7 +610,8 @@ export const updateStaffAccountStatus = asyncHandler(
 
                             ...(parsed.data.active !== undefined
                                 ? {
-                                    active: parsed.data.active
+                                    active:
+                                        parsed.data.active
                                 }
                                 : {}
                             ),
@@ -358,23 +643,26 @@ export const updateStaffAccountStatus = asyncHandler(
                         id: staffId
                     },
 
-                    select: {
-
-                        id: true,
-                        name: true,
-                        email: true,
-                        role: true,
-                        active: true,
-                        maxConcurrentCalls: true
-
-                    }
+                    select: staffSelect
 
                 });
 
+            },
+
+            {
+                isolationLevel: "Serializable"
             }
+
         );
 
-        // ==================== ADMIN ACTIVITY LOG ====================
+        if (!updated.active) {
+
+            req.app
+                .get("supportSocket")
+                ?.in(`support-staff:${staffId}`)
+                .disconnectSockets(true);
+
+        }
 
         console.info("[SECURITY] Staff account updated", {
 
@@ -400,41 +688,220 @@ export const updateStaffAccountStatus = asyncHandler(
         });
 
     }
+
 );
 
+// ==================== REMOVE STAFF ACCOUNT ====================
 
-// ==================== ADMIN SESSION DISPATCH & ROUND ROBIN ====================
+export const deleteStaffAccount = asyncHandler(
 
-// ==================== ADMIN MANUAL DISPATCH ====================
+    async (req, res) => {
 
+        const staffId = validateId(
+            req.params.id,
+            "employee ID"
+        );
+
+        if (staffId === req.user.id) {
+
+            throw new ApiError(
+                403,
+                "You cannot remove your own account"
+            );
+
+        }
+
+        const removedAt = new Date();
+
+        const staff = await prisma.$transaction(
+
+            async tx => {
+
+                const existing = await tx.user.findFirst({
+
+                    where: {
+
+                        id: staffId,
+
+                        removedAt: null,
+
+                        role: {
+                            in: staffRoles
+                        }
+
+                    },
+
+                    select: {
+
+                        id: true,
+
+                        name: true,
+
+                        role: true
+
+                    }
+
+                });
+
+                if (!existing) {
+
+                    throw new ApiError(
+                        404,
+                        "Staff account not found"
+                    );
+
+                }
+
+                const activeSessions =
+                    await tx.supportSession.count({
+
+                        where: {
+
+                            status: "ACTIVE",
+
+                            OR: [
+
+                                {
+                                    agentId: staffId
+                                },
+
+                                {
+                                    superTechnicianId: staffId
+                                }
+
+                            ]
+
+                        }
+
+                    });
+
+                if (activeSessions > 0) {
+
+                    throw new ApiError(
+
+                        409,
+
+                        "Staff member has active support sessions. Complete those sessions before removing the account."
+
+                    );
+
+                }
+
+                const result =
+                    await tx.user.updateMany({
+
+                        where: {
+
+                            id: staffId,
+
+                            removedAt: null,
+
+                            role: {
+                                in: staffRoles
+                            }
+
+                        },
+
+                        data: {
+
+                            active: false,
+
+                            removedAt
+
+                        }
+
+                    });
+
+                if (result.count !== 1) {
+
+                    throw new ApiError(
+                        409,
+                        "Staff account could not be removed"
+                    );
+
+                }
+
+                return existing;
+
+            },
+
+            {
+                isolationLevel: "Serializable"
+            }
+
+        );
+
+        req.app
+            .get("supportSocket")
+            ?.in(`support-staff:${staffId}`)
+            .disconnectSockets(true);
+
+        console.info("[SECURITY] Staff account removed", {
+
+            administratorId: req.user.id,
+
+            staffId,
+
+            role: staff.role,
+
+            timestamp: removedAt.toISOString()
+
+        });
+
+        return res.status(200).json({
+
+            success: true,
+
+            message:
+                `${staff.name} removed from staff roster`
+
+        });
+
+    }
+
+);
 
 // ==================== ADMIN MANUAL DISPATCH ====================
 
 export const assignSupportSession = asyncHandler(
+
     async (req, res) => {
 
-        const parsed = assignSessionSchema.safeParse(
-            req.body
+        const sessionId = validateId(
+            req.params.id,
+            "support session ID"
         );
+
+        const parsed =
+            assignSessionSchema.safeParse(req.body);
 
         if (!parsed.success) {
 
             throw new ApiError(
+
                 400,
+
                 parsed.error.issues[0]?.message ||
                 "Invalid assignment request"
+
             );
 
         }
 
         const {
+
             agentId,
+
             superTechnicianId
+
         } = parsed.data;
 
         if (
+
             !agentId &&
+
             superTechnicianId === undefined
+
         ) {
 
             throw new ApiError(
@@ -452,17 +919,41 @@ export const assignSupportSession = asyncHandler(
 
             employeeNewlyAssigned,
 
+            previousAgentId,
+
             superTechnicianNewlyAssigned
 
         } = await assignSessionManually({
 
-            sessionId: req.params.id,
+            sessionId,
 
             agentId,
 
             superTechnicianId
 
         });
+
+        // Disconnect previously assigned agent
+        // if reassignment is permitted by dispatch service.
+
+        if (
+
+            employeeNewlyAssigned &&
+
+            previousAgentId &&
+
+            previousAgentId !== session.agentId
+
+        ) {
+
+            req.app
+                .get("supportSocket")
+                ?.in(
+                    `support-staff:${previousAgentId}:${session.id}`
+                )
+                .disconnectSockets(true);
+
+        }
 
         // ==================== SLACK NOTIFICATIONS ====================
 
@@ -473,16 +964,24 @@ export const assignSupportSession = asyncHandler(
                 "Unavailable";
 
             const employeeName = escapeSlackText(
-                session.agent?.name || "Not assigned"
+
+                session.agent?.name ||
+                "Not assigned"
+
             );
 
             const superTechnicianName = escapeSlackText(
+
                 session.superTechnician?.name ||
                 "Not assigned"
+
             );
 
             const adminName = escapeSlackText(
-                req.user?.name || "Administrator"
+
+                req.user?.name ||
+                "Administrator"
+
             );
 
             const serviceLabels = {
@@ -506,12 +1005,20 @@ export const assignSupportSession = asyncHandler(
             };
 
             const serviceName =
+
                 serviceLabels[session.category] ||
-                session.category;
+
+                session.category ||
+
+                "Unavailable";
 
             const assistanceMode =
+
                 modeLabels[session.mode] ||
-                session.mode;
+
+                session.mode ||
+
+                "Unavailable";
 
             // ==================== EMPLOYEE ASSIGNED ====================
 
@@ -545,7 +1052,10 @@ export const assignSupportSession = asyncHandler(
 
                     `*Session Status:* ${session.status}`,
 
-                    `*Assigned At (UTC):* ${session.assignedAt?.toISOString() || new Date().toISOString()}`,
+                    `*Assigned At (UTC):* ${
+                        session.assignedAt?.toISOString() ||
+                        new Date().toISOString()
+                    }`,
 
                     "",
 
@@ -554,8 +1064,11 @@ export const assignSupportSession = asyncHandler(
                 ].join("\n");
 
                 void sendSlackNotification(
+
                     employeeMessage,
+
                     "ERP"
+
                 ).catch(() => {
 
                     console.error(
@@ -600,7 +1113,10 @@ export const assignSupportSession = asyncHandler(
 
                     `*Session Status:* ${session.status}`,
 
-                    `*Escalated At (UTC):* ${session.escalatedAt?.toISOString() || new Date().toISOString()}`,
+                    `*Escalated At (UTC):* ${
+                        session.escalatedAt?.toISOString() ||
+                        new Date().toISOString()
+                    }`,
 
                     "",
 
@@ -609,8 +1125,11 @@ export const assignSupportSession = asyncHandler(
                 ].join("\n");
 
                 void sendSlackNotification(
+
                     escalationMessage,
+
                     "ERP"
+
                 ).catch(() => {
 
                     console.error(
@@ -624,15 +1143,17 @@ export const assignSupportSession = asyncHandler(
         } catch (error) {
 
             console.error(
+
                 "[Slack] Unable to prepare assignment notification:",
-                error.code || "SLACK_NOTIFICATION_FAILED"
+
+                error.code ||
+                "SLACK_NOTIFICATION_FAILED"
+
             );
 
         }
 
-        // ==================== FINAL RESPONSE ====================
-
-        res.status(200).json({
+        return res.status(200).json({
 
             success: true,
 
@@ -644,119 +1165,562 @@ export const assignSupportSession = asyncHandler(
         });
 
     }
+
 );
 
+// ==================== GET CUSTOMERS ====================
 
-// ==================== CRM RESOURCES ====================
+export const getCustomers = asyncHandler(
 
-export const getCustomers = asyncHandler(async (req, res) => {
-    const customers = await prisma.customer.findMany({
-        include: {
-            orders: { select: { id: true, amount: true, status: true } },
-            supportSessions: {
-                select: { id: true, status: true, category: true, createdAt: true },
-                orderBy: { createdAt: "desc" },
-            },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 100,
-    });
+    async (req, res) => {
 
-    res.status(200).json({ success: true, data: customers });
-});
+        const customers =
+            await prisma.customer.findMany({
 
-export const getCustomerDetails = asyncHandler(async (req, res) => {
-    const customer = await prisma.customer.findUnique({
-        where: { id: req.params.id },
-        include: {
-            orders: true,
-            supportSessions: { select: sessionOverviewSelect },
-        },
-    });
+                include: {
 
-    if (!customer) {
-        throw new ApiError(404, "Customer not found");
+                    orders: {
+
+                        select: {
+
+                            id: true,
+
+                            amount: true,
+
+                            status: true
+
+                        }
+
+                    },
+
+                    supportSessions: {
+
+                        select: sessionOverviewSelect,
+
+                        orderBy: {
+                            createdAt: "desc"
+                        }
+
+                    },
+
+                    invoices: {
+
+                        select: customerInvoiceSelect,
+
+                        orderBy: {
+                            createdAt: "desc"
+                        }
+
+                    }
+
+                },
+
+                orderBy: {
+                    createdAt: "desc"
+                },
+
+                take: 100
+
+            });
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: customers
+
+        });
+
     }
 
-    res.status(200).json({ success: true, data: customer });
-});
+);
 
-export const getOrders = asyncHandler(async (req, res) => {
-    const [orders, invoices] = await Promise.all([
-        prisma.order.findMany({
-            include: { customer: true, service: true },
-            orderBy: { createdAt: "desc" },
-            take: 100,
-        }),
-        prisma.invoice.findMany({
-            include: {
-                items: true,
-                supportSession: { select: sessionOverviewSelect },
+// ==================== UPDATE CUSTOMER RECORD ====================
+
+export const updateCustomerRecord = asyncHandler(
+
+    async (req, res) => {
+
+        const customerId = validateId(
+
+            req.params.id,
+
+            "customer ID"
+
+        );
+
+        const parsed =
+            updateCustomerSchema.safeParse(req.body);
+
+        if (!parsed.success) {
+
+            throw new ApiError(
+
+                400,
+
+                parsed.error.issues[0]?.message ||
+                "Invalid customer fields"
+
+            );
+
+        }
+
+        const updated = await prisma.$transaction(
+
+            async tx => {
+
+                const existing =
+                    await tx.customer.findUnique({
+
+                        where: {
+                            id: customerId
+                        },
+
+                        select: {
+
+                            id: true,
+
+                            userId: true,
+
+                            email: true
+
+                        }
+
+                    });
+
+                if (!existing) {
+
+                    throw new ApiError(
+                        404,
+                        "Customer not found"
+                    );
+
+                }
+
+                // Registered user email changes
+                // require a separate verified account update.
+
+                if (
+
+                    existing.userId &&
+
+                    parsed.data.email !== undefined &&
+
+                    parsed.data.email !== existing.email
+
+                ) {
+
+                    throw new ApiError(
+
+                        409,
+
+                        "Email changes for registered customers require a separate verified account update"
+
+                    );
+
+                }
+
+                return tx.customer.update({
+
+                    where: {
+                        id: existing.id
+                    },
+
+                    data: parsed.data
+
+                });
+
             },
-            orderBy: { createdAt: "desc" },
-            take: 100,
-        }),
-    ]);
 
-    res.status(200).json({ success: true, data: { orders, invoices } });
-});
+            {
+                isolationLevel: "Serializable"
+            }
 
-export const getPayments = asyncHandler(async (req, res) => {
-    const payments = await prisma.payment.findMany({
-        include: {
-            order: { include: { customer: true, service: true } },
-        },
-        orderBy: { createdAt: "desc" },
-        take: 100,
-    });
+        );
 
-    res.status(200).json({ success: true, data: payments });
-});
+        console.info("[SECURITY] Customer record updated", {
 
-export const getOnboardingRecords = asyncHandler(async (req, res) => {
-    const sessions = await prisma.supportSession.findMany({
-        select: sessionOverviewSelect,
-        orderBy: { createdAt: "desc" },
-        take: 100,
-    });
+            administratorId: req.user.id,
 
-    res.status(200).json({ success: true, data: sessions });
-});
+            customerId: updated.id,
 
-export const getSupportSessions = asyncHandler(async (req, res) => {
-    const sessions = await prisma.supportSession.findMany({
-        select: sessionOverviewSelect,
-        orderBy: { createdAt: "desc" },
-        take: 150,
-    });
+            updatedFields: Object.keys(parsed.data),
 
-    res.status(200).json({ success: true, data: sessions });
-});
+            timestamp: new Date().toISOString()
 
+        });
+
+        return res.status(200).json({
+
+            success: true,
+
+            message: "Customer updated",
+
+            data: updated
+
+        });
+
+    }
+
+);
+
+// ==================== GET CUSTOMER DETAILS ====================
+
+export const getCustomerDetails = asyncHandler(
+
+    async (req, res) => {
+
+        const customerId = validateId(
+
+            req.params.id,
+
+            "customer ID"
+
+        );
+
+        const customer =
+            await prisma.customer.findUnique({
+
+                where: {
+                    id: customerId
+                },
+
+                include: {
+
+                    orders: true,
+
+                    supportSessions: {
+
+                        select: {
+
+                            ...sessionOverviewSelect,
+
+                            invoices: {
+
+                                select: {
+
+                                    id: true,
+
+                                    invoiceNumber: true,
+
+                                    status: true,
+
+                                    totalAmount: true,
+
+                                    currency: true,
+
+                                    paidAt: true,
+
+                                    createdAt: true,
+
+                                    dueDate: true,
+
+                                    source: true,
+
+                                    publicTokenExpiresAt: true
+
+                                },
+
+                                where: {
+
+                                    status: {
+                                        not: "CANCELLED"
+                                    }
+
+                                },
+
+                                orderBy: {
+                                    createdAt: "desc"
+                                }
+
+                            }
+
+                        },
+
+                        orderBy: {
+                            createdAt: "desc"
+                        }
+
+                    },
+
+                    // Includes standalone invoices.
+
+                    invoices: {
+
+                        select: customerInvoiceSelect,
+
+                        orderBy: {
+                            createdAt: "desc"
+                        }
+
+                    }
+
+                }
+
+            });
+
+        if (!customer) {
+
+            throw new ApiError(
+                404,
+                "Customer not found"
+            );
+
+        }
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: customer
+
+        });
+
+    }
+
+);
+
+// ==================== GET ORDERS ====================
+
+export const getOrders = asyncHandler(
+
+    async (req, res) => {
+
+        const [orders, invoices] =
+            await Promise.all([
+
+                prisma.order.findMany({
+
+                    include: {
+
+                        customer: true,
+
+                        service: true
+
+                    },
+
+                    orderBy: {
+                        createdAt: "desc"
+                    },
+
+                    take: 100
+
+                }),
+
+                prisma.invoice.findMany({
+
+                    select: {
+
+                        ...customerInvoiceSelect,
+
+                        subtotal: true,
+
+                        taxAmount: true,
+
+                        discount: true,
+
+                        notes: true,
+
+                        serviceDiagnosis: true,
+
+                        items: true,
+
+                        customer: {
+
+                            select: {
+
+                                id: true,
+
+                                customerNumber: true,
+
+                                name: true,
+
+                                email: true,
+
+                                phone: true,
+
+                                company: true
+
+                            }
+
+                        },
+
+                        createdBy: {
+
+                            select: {
+
+                                id: true,
+
+                                name: true,
+
+                                role: true
+
+                            }
+
+                        },
+
+                        supportSession: {
+
+                            select: sessionOverviewSelect
+
+                        }
+
+                    },
+
+                    orderBy: {
+                        createdAt: "desc"
+                    },
+
+                    take: 100
+
+                })
+
+            ]);
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: {
+
+                orders,
+
+                invoices
+
+            }
+
+        });
+
+    }
+
+);
+
+// ==================== GET PAYMENTS ====================
+
+export const getPayments = asyncHandler(
+
+    async (req, res) => {
+
+        const payments =
+            await prisma.payment.findMany({
+
+                include: {
+
+                    order: {
+
+                        include: {
+
+                            customer: true,
+
+                            service: true
+
+                        }
+
+                    }
+
+                },
+
+                orderBy: {
+                    createdAt: "desc"
+                },
+
+                take: 100
+
+            });
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: payments
+
+        });
+
+    }
+
+);
+
+// ==================== GET ONBOARDING RECORDS ====================
+
+export const getOnboardingRecords = asyncHandler(
+
+    async (req, res) => {
+
+        const sessions =
+            await prisma.supportSession.findMany({
+
+                select: sessionOverviewSelect,
+
+                orderBy: {
+                    createdAt: "desc"
+                },
+
+                take: 100
+
+            });
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: sessions
+
+        });
+
+    }
+
+);
+
+// ==================== GET SUPPORT SESSIONS ====================
+
+export const getSupportSessions = asyncHandler(
+
+    async (req, res) => {
+
+        const sessions =
+            await prisma.supportSession.findMany({
+
+                select: sessionOverviewSelect,
+
+                orderBy: {
+                    createdAt: "desc"
+                },
+
+                take: 150
+
+            });
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: sessions
+
+        });
+
+    }
+
+);
 
 // ==================== GET SUPPORT CONVERSATION ====================
 
 export const getConversation = asyncHandler(
+
     async (req, res) => {
 
-        const idResult = z.string().uuid().safeParse(
-            req.params.id
+        const sessionId = validateId(
+
+            req.params.id,
+
+            "support session ID"
+
         );
-
-        if (!idResult.success) {
-
-            throw new ApiError(
-                400,
-                "Invalid support session ID"
-            );
-
-        }
 
         const session =
             await prisma.supportSession.findUnique({
 
                 where: {
-                    id: idResult.data
+                    id: sessionId
                 },
 
                 select: {
@@ -786,9 +1750,13 @@ export const getConversation = asyncHandler(
                     sender: {
 
                         select: {
+
                             id: true,
+
                             name: true,
+
                             role: true
+
                         }
 
                     }
@@ -796,8 +1764,15 @@ export const getConversation = asyncHandler(
                 },
 
                 orderBy: [
-                    { createdAt: "desc" },
-                    { id: "desc" }
+
+                    {
+                        createdAt: "desc"
+                    },
+
+                    {
+                        id: "desc"
+                    }
+
                 ],
 
                 take: 200
@@ -813,14 +1788,34 @@ export const getConversation = asyncHandler(
         });
 
     }
+
 );
 
+// ==================== GET NOTIFICATION LOGS ====================
 
-export const getNotificationLogs = asyncHandler(async (req, res) => {
-    const logs = await prisma.notificationLog.findMany({
-        orderBy: { createdAt: "desc" },
-        take: 50,
-    });
+export const getNotificationLogs = asyncHandler(
 
-    res.status(200).json({ success: true, data: logs });
-});
+    async (req, res) => {
+
+        const logs =
+            await prisma.notificationLog.findMany({
+
+                orderBy: {
+                    createdAt: "desc"
+                },
+
+                take: 50
+
+            });
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: logs
+
+        });
+
+    }
+
+);

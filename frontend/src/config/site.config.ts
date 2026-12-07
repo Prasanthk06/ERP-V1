@@ -15,10 +15,10 @@ export interface LegalDocumentConfig {
  */
 export const siteConfig = {
   companyName: env.appName,
-  shortName: 'Lin & S',
-  tagline: 'Structured Corporate Advisory & Client Delivery',
+  shortName: 'Novaline Labs',
+  tagline: 'Learn • Build • Innovate — Technical Support & Infrastructure',
   contact: {
-    email: 'advisory@linandscorp.example.com',
+    email: 'support@novalinelabs.example.com',
     phone: '+1 (000) 555-0148',
     addressLine1: 'Corporate Headquarters (Address Pending Final Confirmation)',
     addressLine2: 'Suite 1400, Financial District',
@@ -55,7 +55,7 @@ export const siteConfig = {
       sections: [
         {
           heading: '1. Data Collection & Purpose',
-          body: 'Lin and S Corporation collects only the business contact, order, and onboarding details submitted voluntarily through service checkout, enquiry forms, and authorized onboarding workflows.',
+          body: 'Novaline Labs collects only the business contact, order, and onboarding details submitted voluntarily through service checkout, enquiry forms, and authorized onboarding workflows.',
         },
         {
           heading: '2. Payment Information Security',
@@ -75,7 +75,7 @@ export const siteConfig = {
       sections: [
         {
           heading: '1. Scope of Corporate Services',
-          body: 'Services ordered through the Lin and S Corporation platform are governed by the selected service scope, onboarding responses, and formal statement of work confirmed after payment verification.',
+          body: 'Services ordered through the Novaline Labs platform are governed by the selected service scope, onboarding responses, and formal statement of work confirmed after payment verification.',
         },
         {
           heading: '2. Client Onboarding Obligations',

@@ -482,7 +482,7 @@ export const ChatbotPage: React.FC = () => {
               </div>
 
               <span className="hidden font-display text-sm font-semibold text-slate-700 sm:inline-block">
-                Lin &amp; S Support
+                Novaline Labs Support
               </span>
 
               <Link
@@ -518,7 +518,7 @@ export const ChatbotPage: React.FC = () => {
               {showWelcomeMascot && (
                 <div className="my-auto flex flex-col items-center py-6 text-center">
                   <p className="font-display text-3xl tracking-tight sm:text-4xl">
-                    <span className="font-normal text-slate-400">Welcome to Lin &amp; S</span>{' '}
+                    <span className="font-normal text-slate-400">Welcome to Novaline Labs</span>{' '}
                     <span className="font-semibold text-slate-900">
                       Ready to Resolve Your Issue?
                     </span>
@@ -762,7 +762,7 @@ export const ChatbotPage: React.FC = () => {
                             Support Session Completed
                           </h2>
                           <p className="text-xs text-slate-600">
-                            Thank you for choosing Lin &amp; S Corporation.
+                            Thank you for choosing Novaline Labs.
                           </p>
                         </div>
                       </div>

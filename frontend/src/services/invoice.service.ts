@@ -12,22 +12,58 @@ export type InvoiceSource =
   | 'SUPPORT_SESSION'
   | 'DIRECT_CALL';
 
+export type DurationUnit =
+  | 'HOURS'
+  | 'DAYS'
+  | 'MONTHS';
+
+export interface InvoiceExpiry {
+  value: number;
+  unit: 'MINUTES' | DurationUnit;
+}
+
+// ==================== INVOICE ITEM ====================
+
 export interface InvoiceItemInput {
   description: string;
   quantity: number;
   unitPrice: string;
 }
 
+export interface InvoiceItem {
+  id?: string;
+  description: string;
+  quantity: number;
+  unitPrice: string;
+  amount: string;
+}
+
 // ==================== COMMON INVOICE INPUT ====================
 
 export interface CommonInvoiceInput {
+
   billingCountry: BillingCountry;
+
   currency: BillingCurrency;
+
   items: InvoiceItemInput[];
+
   taxAmount: string;
+
   discount: string;
+
+  technicalIssue?: string;
+
+  resolutionSummary?: string;
+
+  durationValue?: number;
+
+  durationUnit?: DurationUnit | 'MINUTES';
+
   notes?: string;
+
   paymentValidityMinutes?: number;
+
 }
 
 // ==================== SESSION INVOICE ====================
@@ -63,6 +99,44 @@ export interface InvoiceCustomer {
   email?: string | null;
 
   phone?: string | null;
+
+  company?: string | null;
+
+}
+
+// ==================== STAFF ====================
+
+export interface InvoiceStaff {
+
+  id: string;
+
+  name: string;
+
+  role?: string;
+
+}
+
+// ==================== SUPPORT SESSION ====================
+
+export interface InvoiceSupportSession {
+
+  id?: string;
+
+  category: string | null;
+
+  issue?: string | null;
+
+  diagnosis: string | null;
+
+  status?: string;
+
+  customer: InvoiceCustomer;
+
+  agent?: InvoiceStaff | null;
+
+  superTechnician?: InvoiceStaff | null;
+
+  closedBy?: InvoiceStaff | null;
 
 }
 
@@ -102,13 +176,25 @@ export interface Invoice {
 
   serviceDiagnosis?: string | null;
 
+  technicalIssue?: string | null;
+
+  resolutionSummary?: string | null;
+
+  durationValue?: number | null;
+
+  durationUnit?: DurationUnit | 'MINUTES' | null;
+
   createdAt: string;
+
+  updatedAt?: string;
 
   sentAt?: string | null;
 
   paidAt?: string | null;
 
   dueDate?: string | null;
+
+  expiresAt?: string | null;
 
   paymentValidityMinutes?: number;
 
@@ -122,17 +208,11 @@ export interface Invoice {
 
   customer?: InvoiceCustomer | null;
 
-  items: {
+  createdBy?: InvoiceStaff | null;
 
-    description: string;
+  supportSession?: InvoiceSupportSession | null;
 
-    quantity: number;
-
-    unitPrice: string;
-
-    amount: string;
-
-  }[];
+  items: InvoiceItem[];
 
 }
 
@@ -160,11 +240,17 @@ export interface PublishedInvoice {
 
   paymentAvailable: boolean;
 
+  paymentExpired?: boolean;
+
   paymentValidityMinutes?: number;
+
+  dueDate?: string | null;
 
   expiresAt?: string;
 
   publicTokenExpiresAt?: string;
+
+  sentAt?: string | null;
 
   serverTime?: string;
 
@@ -183,21 +269,15 @@ export interface PublicInvoice
 
   paymentAvailable: boolean;
 
+  paymentExpired?: boolean;
+
   expiresAt?: string | null;
 
   serverTime?: string;
 
   remainingSeconds?: number;
 
-  supportSession: {
-
-    category: string | null;
-
-    diagnosis: string | null;
-
-    customer: InvoiceCustomer;
-
-  } | null;
+  supportSession: InvoiceSupportSession | null;
 
 }
 
@@ -212,6 +292,12 @@ export interface CustomerInvoiceSummary {
   source: InvoiceSource;
 
   status: string;
+
+  customerId?: string | null;
+
+  supportSessionId?: string | null;
+
+  createdById?: string | null;
 
   currency: string;
 
@@ -229,11 +315,37 @@ export interface CustomerInvoiceSummary {
 
   paymentExpired: boolean;
 
+  paymentUrl?: string | null;
+
+  dueDate?: string | null;
+
+  expiresAt?: string | null;
+
   createdAt: string;
 
   sentAt: string | null;
 
   paidAt: string | null;
+
+}
+
+// ==================== SESSION DETAILS ====================
+
+export interface InvoiceSessionDetails {
+
+  id?: string;
+
+  status?: string;
+
+  category?: string | null;
+
+  issue?: string | null;
+
+  diagnosis: string | null;
+
+  customer?: InvoiceCustomer;
+
+  invoices: Invoice[];
 
 }
 
@@ -275,28 +387,38 @@ export interface PayPalCardClientToken {
 
 export const invoiceService = {
 
+  // ==================== SAVE DIAGNOSIS ====================
+
   async saveDiagnosis(
     sessionId: string,
     diagnosis: string
   ) {
 
     const { data } = await apiClient.patch(
-      `/agent/diagnosis/${sessionId}`,
+
+      `/agent/diagnosis/${encodeURIComponent(sessionId)}`,
+
       { diagnosis }
+
     );
 
     return data.data;
 
   },
 
-  async getSessionDetails(sessionId: string) {
+  // ==================== GET SESSION DETAILS ====================
+
+  async getSessionDetails(
+    sessionId: string
+  ): Promise<InvoiceSessionDetails> {
 
     const { data } = await apiClient.get<
-      ApiResponse<{
-        diagnosis: string | null;
-        invoices: Invoice[];
-      }>
-    >(`/agent/sessions/${sessionId}`);
+      ApiResponse<InvoiceSessionDetails>
+    >(
+
+      `/agent/sessions/${encodeURIComponent(sessionId)}`
+
+    );
 
     return data.data;
 
@@ -310,7 +432,13 @@ export const invoiceService = {
 
     const { data } = await apiClient.post<
       ApiResponse<Invoice>
-    >('/invoices', payload);
+    >(
+
+      '/invoices',
+
+      payload
+
+    );
 
     return data.data;
 
@@ -324,7 +452,13 @@ export const invoiceService = {
 
     const { data } = await apiClient.post<
       ApiResponse<Invoice>
-    >('/invoices/standalone', payload);
+    >(
+
+      '/invoices/standalone',
+
+      payload
+
+    );
 
     return data.data;
 
@@ -339,7 +473,9 @@ export const invoiceService = {
     const { data } = await apiClient.get<
       ApiResponse<CustomerInvoiceSummary[]>
     >(
+
       `/invoices/customer/${encodeURIComponent(customerId)}`
+
     );
 
     return data.data;
@@ -348,11 +484,17 @@ export const invoiceService = {
 
   // ==================== GET INVOICE ====================
 
-  async getById(id: string): Promise<Invoice> {
+  async getById(
+    id: string
+  ): Promise<Invoice> {
 
     const { data } = await apiClient.get<
       ApiResponse<Invoice>
-    >(`/invoices/${id}`);
+    >(
+
+      `/invoices/${encodeURIComponent(id)}`
+
+    );
 
     return data.data;
 
@@ -361,18 +503,34 @@ export const invoiceService = {
   // ==================== PUBLISH INVOICE ====================
 
   async publish(
-    id: string
+
+    id: string,
+
+    expiresIn?: InvoiceExpiry
+
   ): Promise<PublishedInvoice> {
+
+    const payload = expiresIn
+
+      ? { expiresIn }
+
+      : {};
 
     const { data } = await apiClient.post<
       ApiResponse<PublishedInvoice>
-    >(`/invoices/${id}/publish`);
+    >(
+
+      `/invoices/${encodeURIComponent(id)}/publish`,
+
+      payload
+
+    );
 
     return data.data;
 
   },
 
-  // ==================== PUBLIC INVOICE ====================
+  // ==================== GET PUBLIC INVOICE ====================
 
   async getPublic(
     token: string
@@ -381,14 +539,16 @@ export const invoiceService = {
     const { data } = await apiClient.get<
       ApiResponse<PublicInvoice>
     >(
+
       `/invoices/public/${encodeURIComponent(token)}`
+
     );
 
     return data.data;
 
   },
 
-  // ==================== PAYPAL CHECKOUT ====================
+  // ==================== PAYPAL WALLET CHECKOUT ====================
 
   async createPayPalCheckout(
     token: string
@@ -397,13 +557,18 @@ export const invoiceService = {
     const { data } = await apiClient.post<
       ApiResponse<PayPalCheckout>
     >(
+
       `/invoices/public/${encodeURIComponent(token)}/paypal/create`,
+
       {}
+
     );
 
     return data.data;
 
   },
+
+  // ==================== PAYPAL WALLET CAPTURE ====================
 
   async capturePayPalPayment(
     token: string
@@ -412,8 +577,11 @@ export const invoiceService = {
     const { data } = await apiClient.post<
       ApiResponse<PayPalCaptureResult>
     >(
+
       `/invoices/public/${encodeURIComponent(token)}/paypal/capture`,
+
       {}
+
     );
 
     return data.data;
@@ -429,8 +597,11 @@ export const invoiceService = {
     const { data } = await apiClient.post<
       ApiResponse<PayPalCardClientToken>
     >(
+
       `/invoices/public/${encodeURIComponent(token)}/card/client-token`,
+
       {}
+
     );
 
     return data.data;
@@ -446,13 +617,18 @@ export const invoiceService = {
     const { data } = await apiClient.post<
       ApiResponse<PayPalCheckout>
     >(
+
       `/invoices/public/${encodeURIComponent(token)}/card/create`,
+
       {}
+
     );
 
     return data.data;
 
   },
+
+  // ==================== CARD PAYMENT CAPTURE ====================
 
   async captureCardPayment(
     token: string
@@ -461,8 +637,11 @@ export const invoiceService = {
     const { data } = await apiClient.post<
       ApiResponse<PayPalCaptureResult>
     >(
+
       `/invoices/public/${encodeURIComponent(token)}/card/capture`,
+
       {}
+
     );
 
     return data.data;

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { InvoiceInspection } from '@/components/invoice/InvoiceInspection';
+import { env } from '@/config/env';
 import { useQuery } from '@tanstack/react-query';
 import { ExternalLink, Eye, Lock, Search } from 'lucide-react';
 import { adminService } from '@/services/admin.service';
@@ -19,6 +20,7 @@ export const AdminPaymentsPage: React.FC = () => {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
+  const [showInvoice, setShowInvoice] = useState(false);
   const [selectedTx, setSelectedTx] = useState<PaymentTransaction | null>(null);
 
   const { data, isLoading, isError, error, refetch } = useQuery({
@@ -144,8 +146,8 @@ export const AdminPaymentsPage: React.FC = () => {
 
       <Modal
         open={Boolean(selectedTx)}
-        onClose={() => setSelectedTx(null)}
-        variant="drawer"
+        onClose={() => { setSelectedTx(null); setShowInvoice(false); }}
+        variant="fullscreen"
         title={`Transaction ${selectedTx?.transactionId ?? ''}`}
         description={selectedTx?.serviceName}
       >
@@ -181,21 +183,15 @@ export const AdminPaymentsPage: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center justify-between border border-slate-200 bg-slate-50 p-4">
-              <div>
-                <p className="font-semibold text-navy-900">Formal Payment Receipt</p>
-                <p className="text-slate-600">
-                  Open printable invoice &amp; settlement status sheet for {selectedTx.orderNumber}.
-                </p>
-              </div>
-              <Link
-                to={`/payment/status?orderId=${encodeURIComponent(selectedTx.orderId)}`}
-                className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300 bg-white px-3 py-1.5 font-semibold text-navy-900 hover:border-navy-900"
-              >
-                View Receipt
-                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-              </Link>
-            </div>
+            {!env.useMockApi && (
+              <section className="rounded-xl border border-slate-200 p-4">
+                <Button type="button" variant="outline" size="sm" onClick={() => setShowInvoice((open) => !open)}>
+                  {showInvoice ? 'Hide invoice' : selectedTx.status === 'payment_successful' ? 'View Receipt' : 'View Invoice'}
+                  <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+                {showInvoice && <div className="mt-4"><InvoiceInspection invoiceId={selectedTx.orderId} /></div>}
+              </section>
+            )}
 
             <div className="border border-slate-200 p-4 space-y-2">
               <div className="flex items-center gap-2 font-semibold text-navy-900">

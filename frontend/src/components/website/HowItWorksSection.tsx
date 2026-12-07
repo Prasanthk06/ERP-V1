@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { motion } from 'motion/react';
 import {
   Bot,
@@ -11,6 +11,10 @@ import {
 import { RevealBlock } from '@/components/common/MotionPrimitives';
 import { cn } from '@/utils/cn';
 import { useReducedMotionPreference } from '@/hooks/useReducedMotionPreference';
+
+const HowItWorksMorphCanvas = lazy(
+  () => import('@/components/website/HowItWorksMorphCanvas')
+);
 
 const WORKFLOW_STEPS = [
   {
@@ -51,7 +55,7 @@ const WORKFLOW_STEPS = [
     icon: Bot,
     summary: 'Continue in the corporate AI conversation portal where enabled.',
     detail:
-      'When approved and enabled by Lin and S Corporation, ask clarifying questions, review preparation checklists, or escalate directly to a human specialist.',
+      'When approved and enabled by Novaline Labs, ask clarifying questions, review preparation checklists, or escalate directly to a human specialist.',
   },
   {
     step: '06',
@@ -134,24 +138,36 @@ export const HowItWorksSection: React.FC = () => {
           </div>
 
           <div className="lg:col-span-5">
-            <motion.div
-              key={activeStep.step}
-              initial={reducedMotion ? false : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              className="flex h-full flex-col justify-between border border-navy-800 bg-navy-950 p-7 text-white shadow-elevated"
-            >
-              <div>
-                <div className="inline-flex items-center gap-2 border border-navy-700 bg-navy-900 px-3 py-1 text-xs font-semibold text-blue-300">
+            <div className="flex h-full flex-col justify-between rounded-2xl border border-navy-800 bg-[radial-gradient(ellipse_at_top,#0C1C3D_0%,#050C1D_58%,#030712_100%)] p-7 text-white shadow-elevated">
+              <div className="flex items-center justify-between gap-2">
+                <div className="inline-flex items-center gap-2 rounded-full border border-blue-400/30 bg-blue-950/60 px-3 py-1 text-xs font-semibold text-blue-300">
                   Stage {activeStep.step} of 06
                 </div>
-                <h3 className="mt-5 font-display text-2xl font-bold text-white">
-                  {activeStep.title}
-                </h3>
-                <p className="mt-3 text-sm leading-relaxed text-slate-300">{activeStep.detail}</p>
+                <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-slate-400">
+                  3D Live Morph
+                </span>
               </div>
 
-              <div className="mt-8 border-t border-navy-800 pt-5">
+              {/* Persistent Live 3D Morphing Metallic Stage */}
+              <div className="relative my-5 h-[230px] w-full sm:h-[250px]">
+                <Suspense fallback={null}>
+                  <HowItWorksMorphCanvas activeIndex={activeIndex} />
+                </Suspense>
+              </div>
+
+              <motion.div
+                key={activeStep.step}
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+              >
+                <h3 className="font-display text-2xl font-bold text-white">
+                  {activeStep.title}
+                </h3>
+                <p className="mt-2.5 text-sm leading-relaxed text-slate-300">{activeStep.detail}</p>
+              </motion.div>
+
+              <div className="mt-6 border-t border-white/10 pt-5">
                 <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
                   Journey Progression
                 </p>
@@ -163,14 +179,14 @@ export const HowItWorksSection: React.FC = () => {
                       aria-label={`Select step ${idx + 1}: ${s.title}`}
                       onClick={() => setActiveIndex(idx)}
                       className={cn(
-                        'h-2 flex-1 transition-colors duration-200',
-                        idx <= activeIndex ? 'bg-blue-400' : 'bg-navy-800'
+                        'h-2 flex-1 rounded-full transition-colors duration-200',
+                        idx <= activeIndex ? 'bg-[#3B82F6]' : 'bg-white/15 hover:bg-white/25'
                       )}
                     />
                   ))}
                 </div>
               </div>
-            </motion.div>
+            </div>
           </div>
         </div>
       </div>

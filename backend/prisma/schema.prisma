@@ -95,12 +95,14 @@ model User {
   passwordHash       String
   role               Role      @default(CUSTOMER)
   active             Boolean   @default(true)
+  removedAt          DateTime?
   maxConcurrentCalls Int       @default(2)
   lastAssignedAt     DateTime?
 
   customer         Customer?
   assignedSupport  SupportSession[] @relation("AssignedAgent")
   escalatedSupport SupportSession[] @relation("AssignedSuperTechnician")
+  closedSupport    SupportSession[] @relation("ClosedByStaff")
   messages         Message[]
   createdInvoices  Invoice[]        @relation("InvoiceCreatedBy")
 
@@ -241,6 +243,7 @@ model SupportSession {
   customerId        String
   agentId           String?
   superTechnicianId String?
+  closedById        String?
   status            SupportStatus @default(PENDING)
 
   category            ServiceCategory?
@@ -253,6 +256,7 @@ model SupportSession {
   order           Order?   @relation(fields: [orderId], references: [id])
   customer        Customer @relation(fields: [customerId], references: [id])
   agent           User?    @relation("AssignedAgent", fields: [agentId], references: [id])
+  closedBy        User?    @relation("ClosedByStaff", fields: [closedById], references: [id])
   superTechnician User?    @relation("AssignedSuperTechnician", fields: [superTechnicianId], references: [id])
 
   messages Message[]

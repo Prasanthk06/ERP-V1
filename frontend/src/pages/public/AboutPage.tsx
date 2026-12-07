@@ -74,7 +74,7 @@ export const AboutPage: React.FC = () => {
         <AboutMilestoneTimeline />
         <AboutLeadershipSection />
       </main>
-      <Footer />
+      <Footer imagelessBrand />
     </div>
   );
 };

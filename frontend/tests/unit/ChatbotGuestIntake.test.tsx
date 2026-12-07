@@ -64,8 +64,8 @@ describe('Guest Onboarding & Support Concierge (/chat)', () => {
     await user.type(screen.getByLabelText(/What is your email address\?/i), 'jordan@example.com');
     await user.click(screen.getByRole('button', { name: /Submit Answer/i }));
 
-    // 3. Phone
-    await user.type(screen.getByLabelText(/What is your contact number\?/i), '+919876543210');
+    // 3. Phone (10-digit +1 US/Canada number matching pulled validator)
+    await user.type(screen.getByLabelText(/What is your contact number\?/i), '2025550123');
     await user.click(screen.getByRole('button', { name: /Submit Answer/i }));
 
     // 4. Category via interactive card or select
@@ -82,7 +82,7 @@ describe('Guest Onboarding & Support Concierge (/chat)', () => {
     expect(submitSpy).toHaveBeenCalledWith({
       name: 'Jordan Patel',
       email: 'jordan@example.com',
-      phone: '+919876543210',
+      phone: '+12025550123',
       category: 'SERVER',
       issue: 'Primary database replica out of sync',
     });

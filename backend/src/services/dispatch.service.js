@@ -10,13 +10,12 @@ export const customerPublicSelect = {
     customerNumber: true,
     name: true,
     email: true,
-    phone: true,
+    phone: true
 };
 
 // ==================== SESSION PROJECTION ====================
 
 export const sessionOverviewSelect = {
-
     id: true,
     category: true,
     issue: true,
@@ -25,13 +24,21 @@ export const sessionOverviewSelect = {
     status: true,
     agentId: true,
     superTechnicianId: true,
+    closedById: true,
     assignedAt: true,
     escalatedAt: true,
     closedAt: true,
     createdAt: true,
 
+    closedBy: {
+        select: {
+            id: true,
+            name: true
+        }
+    },
+
     customer: {
-        select: customerPublicSelect,
+        select: customerPublicSelect
     },
 
     agent: {
@@ -39,8 +46,8 @@ export const sessionOverviewSelect = {
             id: true,
             name: true,
             email: true,
-            role: true,
-        },
+            role: true
+        }
     },
 
     superTechnician: {
@@ -48,28 +55,181 @@ export const sessionOverviewSelect = {
             id: true,
             name: true,
             email: true,
-            role: true,
-        },
+            role: true
+        }
     },
 
+    invoices: {
+        where: {
+            status: {
+                not: "CANCELLED"
+            }
+        },
+
+        select: {
+            id: true,
+            invoiceNumber: true,
+            source: true,
+            status: true,
+            totalAmount: true,
+            currency: true,
+            paidAt: true,
+            createdAt: true,
+            dueDate: true,
+            publicTokenExpiresAt: true,
+            paymentValidityMinutes: true
+        },
+
+        orderBy: {
+            createdAt: "desc"
+        }
+    }
 };
+
+// ==================== SUPPORT METRICS ====================
+
+export async function getSupportMetrics(
+    scope = {},
+    staffId
+) {
+
+    const hasScope =
+        Object.keys(scope).length > 0;
+
+    const effectiveScope = hasScope
+        ? scope
+        : staffId
+            ? {
+                OR: [
+                    { agentId: staffId },
+                    { superTechnicianId: staffId }
+                ]
+            }
+            : {};
+
+    const isGlobal =
+        !staffId && !hasScope;
+
+    // Count projects actually closed by staff.
+    // Preserve historical assignments where
+    // closedById was not recorded.
+
+    const completedScope = staffId
+        ? {
+            OR: [
+                {
+                    closedById: staffId
+                },
+                {
+                    AND: [
+                        effectiveScope,
+                        { closedById: null }
+                    ]
+                }
+            ]
+        }
+        : effectiveScope;
+
+    // Include both session invoices and
+    // standalone direct-call invoices.
+
+    let invoiceScope;
+
+    if (isGlobal) {
+
+        invoiceScope = {};
+
+    } else if (staffId) {
+
+        invoiceScope = {
+            OR: [
+                {
+                    source: "SUPPORT_SESSION",
+                    supportSession: {
+                        is: effectiveScope
+                    }
+                },
+                {
+                    source: "DIRECT_CALL",
+                    createdById: staffId
+                }
+            ]
+        };
+
+    } else {
+
+        invoiceScope = {
+            source: "SUPPORT_SESSION",
+            supportSession: {
+                is: effectiveScope
+            }
+        };
+
+    }
+
+    const [
+        completedProjects,
+        paidInvoices
+    ] = await Promise.all([
+
+        prisma.supportSession.count({
+            where: {
+                ...completedScope,
+                status: "CLOSED"
+            }
+        }),
+
+        prisma.invoice.groupBy({
+            by: ["currency"],
+
+            where: {
+                ...invoiceScope,
+                status: "PAID"
+            },
+
+            _sum: {
+                totalAmount: true
+            },
+
+            orderBy: {
+                currency: "asc"
+            }
+        })
+
+    ]);
+
+    return {
+        completedProjects,
+
+        earnings: paidInvoices.map(invoice => ({
+            currency: invoice.currency,
+            amount: Number(
+                invoice._sum.totalAmount ?? 0
+            )
+        }))
+    };
+}
 
 // ==================== TECHNICIAN ROSTER ====================
 
-export async function getTechnicianRoster(client = prisma) {
+export async function getTechnicianRoster(
+    client = prisma
+) {
 
     const staff = await client.user.findMany({
 
         where: {
+            removedAt: null,
 
             role: {
-                in: ["AGENT", "SUPER_TECHNICIAN"],
-            },
-
+                in: [
+                    "AGENT",
+                    "SUPER_TECHNICIAN"
+                ]
+            }
         },
 
         select: {
-
             id: true,
             name: true,
             email: true,
@@ -79,45 +239,184 @@ export async function getTechnicianRoster(client = prisma) {
             lastAssignedAt: true,
             createdAt: true,
 
-            assignedSupport: {
+            // ==================== COMPLETED PROJECTS ====================
 
+            _count: {
+                select: {
+                    closedSupport: {
+                        where: {
+                            status: "CLOSED"
+                        }
+                    }
+                }
+            },
+
+            // ==================== EMPLOYEE SESSIONS ====================
+
+            assignedSupport: {
                 where: {
-                    status: "ACTIVE"
+                    status: {
+                        in: [
+                            "ACTIVE",
+                            "CLOSED"
+                        ]
+                    }
                 },
 
                 select: {
-                    id: true
-                },
+                    id: true,
+                    status: true,
+                    closedById: true,
 
+                    invoices: {
+                        where: {
+                            status: "PAID",
+                            source: "SUPPORT_SESSION"
+                        },
+
+                        select: {
+                            id: true,
+                            totalAmount: true,
+                            currency: true
+                        }
+                    }
+                }
             },
+
+            // ==================== SUPER TECHNICIAN SESSIONS ====================
 
             escalatedSupport: {
-
                 where: {
-                    status: "ACTIVE"
+                    status: {
+                        in: [
+                            "ACTIVE",
+                            "CLOSED"
+                        ]
+                    }
                 },
 
                 select: {
-                    id: true
-                },
+                    id: true,
+                    status: true,
+                    closedById: true,
 
+                    invoices: {
+                        where: {
+                            status: "PAID",
+                            source: "SUPPORT_SESSION"
+                        },
+
+                        select: {
+                            id: true,
+                            totalAmount: true,
+                            currency: true
+                        }
+                    }
+                }
             },
 
+            // ==================== DIRECT-CALL INVOICES ====================
+
+            createdInvoices: {
+                where: {
+                    source: "DIRECT_CALL",
+                    status: "PAID"
+                },
+
+                select: {
+                    id: true,
+                    totalAmount: true,
+                    currency: true
+                }
+            }
         },
 
         orderBy: [
-            { role: "asc" },
-            { createdAt: "asc" }
-        ],
-
+            {
+                role: "asc"
+            },
+            {
+                createdAt: "asc"
+            }
+        ]
     });
 
-    return staff.map((member) => {
+    return staff.map(member => {
+
+        const ownedSessions =
+            member.role === "SUPER_TECHNICIAN"
+                ? member.escalatedSupport
+                : member.assignedSupport;
+
+        // ==================== ACTIVE CALL COUNT ====================
 
         const activeCallCount =
-            member.role === "SUPER_TECHNICIAN"
-                ? member.escalatedSupport.length
-                : member.assignedSupport.length;
+            ownedSessions.filter(
+                session => session.status === "ACTIVE"
+            ).length;
+
+        // ==================== COMPLETED PROJECTS ====================
+
+        const completedProjects =
+            member._count.closedSupport +
+
+            ownedSessions.filter(
+                session =>
+                    session.status === "CLOSED" &&
+                    !session.closedById
+            ).length;
+
+        // ==================== EARNINGS CALCULATION ====================
+
+        const earnings = new Map();
+
+        const countedInvoices = new Set();
+
+        function addInvoice(invoice) {
+
+            if (countedInvoices.has(invoice.id)) {
+                return;
+            }
+
+            countedInvoices.add(invoice.id);
+
+            const amountInCents = BigInt(
+                invoice.totalAmount
+                    .mul(100)
+                    .toFixed(0)
+            );
+
+            const existingAmount =
+                earnings.get(invoice.currency) ??
+                0n;
+
+            earnings.set(
+                invoice.currency,
+                existingAmount + amountInCents
+            );
+        }
+
+        // Revenue from support sessions.
+
+        for (const session of ownedSessions) {
+
+            for (const invoice of session.invoices) {
+
+                addInvoice(invoice);
+
+            }
+
+        }
+
+        // Revenue from standalone direct-call invoices.
+
+        for (const invoice of member.createdInvoices) {
+
+            addInvoice(invoice);
+
+        }
+
+        // ==================== EMPLOYEE AVAILABILITY ====================
 
         let availability = "AVAILABLE";
 
@@ -137,8 +436,9 @@ export async function getTechnicianRoster(client = prisma) {
 
         }
 
-        return {
+        // ==================== FINAL EMPLOYEE RESPONSE ====================
 
+        return {
             id: member.id,
 
             name: member.name,
@@ -154,70 +454,78 @@ export async function getTechnicianRoster(client = prisma) {
 
             activeCallCount,
 
+            completedProjects,
+
+            earnings: Array.from(
+                earnings,
+                ([currency, cents]) => ({
+                    currency,
+                    amount: Number(cents) / 100
+                })
+            ),
+
             lastAssignedAt:
                 member.lastAssignedAt,
 
-            availability,
-
+            availability
         };
 
     });
-
 }
 
 // ==================== ADMIN MANUAL ASSIGNMENT ====================
-const maxRetries = 3;
+
+const MAX_RETRIES = 3;
+
 export async function assignSessionManually({
-
     sessionId,
-
     agentId,
-
     superTechnicianId
-
 }) {
+
+    // ==================== INPUT VALIDATION ====================
 
     const uuidSchema = z.string().uuid();
 
-        if (!uuidSchema.safeParse(sessionId).success) {
+    if (!uuidSchema.safeParse(sessionId).success) {
 
-            throw new ApiError(
-                400,
-                "Invalid support session ID"
-            );
+        throw new ApiError(
+            400,
+            "Invalid support session ID"
+        );
 
-        }
+    }
 
-        if (
-            agentId !== undefined &&
-            !uuidSchema.safeParse(agentId).success
-        ) {
+    if (
+        agentId !== undefined &&
+        !uuidSchema.safeParse(agentId).success
+    ) {
 
-            throw new ApiError(
-                400,
-                "Invalid employee ID"
-            );
+        throw new ApiError(
+            400,
+            "Invalid employee ID"
+        );
 
-        }
+    }
 
-        if (
-            superTechnicianId !== undefined &&
-            superTechnicianId !== null &&
-            !uuidSchema.safeParse(superTechnicianId).success
-        ) {
+    if (
+        superTechnicianId !== undefined &&
+        superTechnicianId !== null &&
+        !uuidSchema.safeParse(superTechnicianId).success
+    ) {
 
-            throw new ApiError(
-                400,
-                "Invalid super technician ID"
-            );
+        throw new ApiError(
+            400,
+            "Invalid super technician ID"
+        );
 
-        }
+    }
 
-    const maxRetries = 3;
+    // ==================== TRANSACTION RETRY ====================
 
     for (
         let attempt = 0;
-        attempt < maxRetries;
+        attempt < MAX_RETRIES;
         attempt++
     ) {
 
@@ -225,7 +533,7 @@ export async function assignSessionManually({
 
             const result = await prisma.$transaction(
 
-                async (tx) => {
+                async tx => {
 
                     const now = new Date();
 
@@ -239,19 +547,12 @@ export async function assignSessionManually({
                             },
 
                             select: {
-
                                 id: true,
-
                                 status: true,
-
                                 mode: true,
-
                                 agentId: true,
-
                                 superTechnicianId: true,
-
                                 guestTokenExpiresAt: true
-
                             }
 
                         });
@@ -277,6 +578,12 @@ export async function assignSessionManually({
 
                     }
 
+                    // ==================== STRICT TOKEN EXPIRY ====================
+
+                    // Restore our original restriction.
+                    // Expired guest sessions cannot be assigned
+                    // or escalated.
+
                     if (
                         !existing.guestTokenExpiresAt ||
                         existing.guestTokenExpiresAt <= now
@@ -299,39 +606,33 @@ export async function assignSessionManually({
                             await tx.user.findFirst({
 
                                 where: {
-
                                     id: agentId,
 
                                     role: "AGENT",
 
-                                    active: true
+                                    active: true,
 
+                                    removedAt: null
                                 },
 
                                 select: {
-
                                     id: true,
 
                                     maxConcurrentCalls: true,
 
                                     assignedSupport: {
-
                                         where: {
-
                                             status: "ACTIVE",
 
                                             id: {
                                                 not: sessionId
                                             }
-
                                         },
 
                                         select: {
                                             id: true
                                         }
-
                                     }
-
                                 }
 
                             });
@@ -344,6 +645,11 @@ export async function assignSessionManually({
                             );
 
                         }
+
+                        // ==================== ACTIVE SESSION PROTECTION ====================
+
+                        // Do not switch employees during an
+                        // active remote-support session.
 
                         if (
                             existing.status === "ACTIVE" &&
@@ -358,6 +664,8 @@ export async function assignSessionManually({
 
                         }
 
+                        // ==================== CAPACITY PROTECTION ====================
+
                         if (
                             employee.assignedSupport.length >=
                             employee.maxConcurrentCalls
@@ -370,29 +678,43 @@ export async function assignSessionManually({
 
                         }
 
-                        updateData.agentId = employee.id;
+                        updateData.agentId =
+                            employee.id;
 
-                        updateData.status = "ACTIVE";
+                        updateData.status =
+                            "ACTIVE";
 
-                        updateData.assignedAt = now;
+                        // Do not overwrite assignment history
+                        // when the same employee is submitted.
 
-                        await tx.user.update({
+                        if (
+                            existing.agentId !== employee.id ||
+                            existing.status !== "ACTIVE"
+                        ) {
 
-                            where: {
-                                id: employee.id
-                            },
+                            updateData.assignedAt = now;
 
-                            data: {
-                                lastAssignedAt: now
-                            }
+                            await tx.user.update({
 
-                        });
+                                where: {
+                                    id: employee.id
+                                },
+
+                                data: {
+                                    lastAssignedAt: now
+                                }
+
+                            });
+
+                        }
 
                     }
 
                     // ==================== SUPER TECHNICIAN ====================
 
-                    if (superTechnicianId !== undefined) {
+                    if (
+                        superTechnicianId !== undefined
+                    ) {
 
                         if (
                             !agentId &&
@@ -408,6 +730,10 @@ export async function assignSessionManually({
                             );
 
                         }
+
+                        // Preserve our existing restriction
+                        // against changing active escalation
+                        // assignments.
 
                         if (
                             existing.superTechnicianId &&
@@ -428,39 +754,35 @@ export async function assignSessionManually({
                                 await tx.user.findFirst({
 
                                     where: {
-
                                         id: superTechnicianId,
 
-                                        role: "SUPER_TECHNICIAN",
+                                        role:
+                                            "SUPER_TECHNICIAN",
 
-                                        active: true
+                                        active: true,
 
+                                        removedAt: null
                                     },
 
                                     select: {
-
                                         id: true,
 
-                                        maxConcurrentCalls: true,
+                                        maxConcurrentCalls:
+                                            true,
 
                                         escalatedSupport: {
-
                                             where: {
-
                                                 status: "ACTIVE",
 
                                                 id: {
                                                     not: sessionId
                                                 }
-
                                             },
 
                                             select: {
                                                 id: true
                                             }
-
                                         }
-
                                     }
 
                                 });
@@ -489,19 +811,26 @@ export async function assignSessionManually({
                             updateData.superTechnicianId =
                                 superTech.id;
 
-                            updateData.escalatedAt = now;
+                            if (
+                                existing.superTechnicianId !==
+                                superTech.id
+                            ) {
 
-                            await tx.user.update({
+                                updateData.escalatedAt = now;
 
-                                where: {
-                                    id: superTech.id
-                                },
+                                await tx.user.update({
 
-                                data: {
-                                    lastAssignedAt: now
-                                }
+                                    where: {
+                                        id: superTech.id
+                                    },
 
-                            });
+                                    data: {
+                                        lastAssignedAt: now
+                                    }
+
+                                });
+
+                            }
 
                         }
 
@@ -526,7 +855,6 @@ export async function assignSessionManually({
                         await tx.supportSession.updateMany({
 
                             where: {
-
                                 id: sessionId,
 
                                 status: existing.status,
@@ -536,21 +864,23 @@ export async function assignSessionManually({
                                 superTechnicianId:
                                     existing.superTechnicianId,
 
+                                // Recheck guest expiration
+                                // immediately before updating.
+
                                 guestTokenExpiresAt: {
                                     gt: new Date()
                                 }
-
                             },
 
                             data: updateData
 
                         });
 
-                    if (!updated.count) {
+                    if (updated.count !== 1) {
 
                         throw new ApiError(
                             409,
-                            "Session assignment has changed. Refresh and retry."
+                            "Session assignment has changed or expired. Refresh and retry."
                         );
 
                     }
@@ -579,40 +909,34 @@ export async function assignSessionManually({
 
                     // ==================== NOTIFICATION FLAGS ====================
 
-                    // Identify whether a new employee has
-                    // actually been assigned to this session.
-
                     const employeeNewlyAssigned = Boolean(
 
                         session.agentId &&
 
-                        existing.agentId !== session.agentId
+                        existing.agentId !==
+                            session.agentId
 
                     );
 
-                    // Identify whether a new Super Technician
-                    // has actually been assigned.
+                    const superTechnicianNewlyAssigned =
+                        Boolean(
 
-                    const superTechnicianNewlyAssigned = Boolean(
+                            session.superTechnicianId &&
 
-                        session.superTechnicianId &&
+                            existing.superTechnicianId !==
+                                session.superTechnicianId
 
-                        existing.superTechnicianId !==
-                            session.superTechnicianId
-
-                    );
-
-                    // These flags allow the Admin controller
-                    // to prevent duplicate Slack notifications.
+                        );
 
                     return {
-
                         session,
 
                         employeeNewlyAssigned,
 
-                        superTechnicianNewlyAssigned
+                        previousAgentId:
+                            existing.agentId,
 
+                        superTechnicianNewlyAssigned
                     };
 
                 },
@@ -623,17 +947,15 @@ export async function assignSessionManually({
 
             );
 
-            // Return only after the transaction succeeds.
-
             return result;
 
         } catch (error) {
 
-            // ==================== TRANSACTION RETRY ====================
+            // ==================== CONCURRENCY RETRY ====================
 
             if (error.code === "P2034") {
 
-                if (attempt < maxRetries - 1) {
+                if (attempt < MAX_RETRIES - 1) {
 
                     continue;
 

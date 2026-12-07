@@ -72,9 +72,9 @@ export const AboutNavbar: React.FC = () => {
             <Link
               to="/"
               className="inline-flex items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF]"
-              aria-label="Lin and S Corporation Home"
+              aria-label="Novaline Labs Home"
             >
-              <BrandLogo variant="dark" compact />
+              <BrandLogo variant="dark" compact imageless />
             </Link>
           </div>
 

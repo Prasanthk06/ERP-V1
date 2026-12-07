@@ -61,6 +61,7 @@ export interface OrderRecord {
   serviceName: string;
   subtotal: number;
   taxAmount: number;
+  discount?: number;
   finalPayableAmount: number;
   currency: string;
   paymentProvider: PaymentProvider;

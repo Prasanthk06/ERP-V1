@@ -4,7 +4,8 @@ import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
 
 import {
-    hashInvoiceToken
+    hashInvoiceToken,
+    isInvoiceLinkExpired
 } from "../services/invoice.service.js";
 
 import {
@@ -52,17 +53,25 @@ function requireSandbox() {
 
 // ==================== PUBLIC INVOICE LOOKUP ====================
 
+
 async function findPublicInvoice(token) {
+
     if (
         typeof token !== "string" ||
         !/^[a-f0-9]{64}$/.test(token)
     ) {
-        throw new ApiError(404, "Invoice not found");
+        throw new ApiError(
+            404,
+            "Invoice not found"
+        );
     }
 
     const invoice = await prisma.invoice.findFirst({
+
         where: {
-            publicTokenHash: hashInvoiceToken(token),
+
+            publicTokenHash:
+                hashInvoiceToken(token),
 
             publicTokenExpiresAt: {
                 gt: new Date()
@@ -71,9 +80,15 @@ async function findPublicInvoice(token) {
             publicTokenRevokedAt: null,
 
             status: {
-                in: ["SENT", "PROCESSING", "PAID"]
+                in: [
+                    "SENT",
+                    "PROCESSING",
+                    "PAID"
+                ]
             }
+
         }
+
     });
 
     if (!invoice) {
@@ -83,16 +98,34 @@ async function findPublicInvoice(token) {
         );
     }
 
+    if (
+        invoice.status !== "PAID" &&
+        isInvoiceLinkExpired(invoice)
+    ) {
+        throw new ApiError(
+            410,
+            "This invoice payment link has expired."
+        );
+    }
+
     return invoice;
 }
 
+
 // ==================== PAYMENT EXPIRY VALIDATION ====================
 
+
 async function assertPayable(invoice) {
+
     const current = await prisma.invoice.findFirst({
+
         where: {
+
             id: invoice.id,
-            publicTokenHash: invoice.publicTokenHash,
+
+            publicTokenHash:
+                invoice.publicTokenHash,
+
             publicTokenRevokedAt: null,
 
             publicTokenExpiresAt: {
@@ -100,25 +133,40 @@ async function assertPayable(invoice) {
             },
 
             status: {
-                in: ["SENT", "PROCESSING"]
+                in: [
+                    "SENT",
+                    "PROCESSING"
+                ]
             }
+
         },
 
         select: {
-            publicTokenExpiresAt: true
+
+            publicTokenExpiresAt: true,
+
+            publicTokenRevokedAt: true,
+
+            dueDate: true,
+
+            status: true
+
         }
+
     });
 
     if (
         !current ||
-        current.publicTokenExpiresAt.getTime() <= Date.now()
+        isInvoiceLinkExpired(current)
     ) {
         throw new ApiError(
-            409,
+            410,
             "Payment link expired or invoice is no longer payable"
         );
     }
+
 }
+
 
 // ==================== CARD AUTHENTICATION ====================
 

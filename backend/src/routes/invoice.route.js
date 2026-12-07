@@ -6,51 +6,33 @@ import { z } from "zod";
 import ApiError from "../utils/ApiError.js";
 
 import {
-
     createInvoice,
-
     createStandaloneInvoice,
-
     getInvoiceById,
-
     getCustomerInvoices,
-
     publishInvoice,
-
     getPublicInvoice
-
 } from "../controllers/invoice.controller.js";
 
 import {
-
     createInvoicePayment,
-
     captureInvoicePayment,
-
     getInvoiceCardClientToken,
-
     createInvoiceCardPayment,
-
     captureInvoiceCardPayment
-
 } from "../controllers/invoice-payment.controller.js";
 
 import {
-
     authenticate,
-
     authorize
-
 } from "../middleware/auth.middleware.js";
 
 import validate from "../middleware/validate.middleware.js";
 
 import {
-
     createInvoiceSchema,
-
-    createStandaloneInvoiceSchema
-
+    createStandaloneInvoiceSchema,
+    publishInvoiceSchema
 } from "../validators/invoice.validator.js";
 
 const router = express.Router();
@@ -74,20 +56,15 @@ function validateInvoiceToken(req, res, next) {
     const { token } = req.params;
 
     if (
-
         typeof token !== "string" ||
-
         !/^[a-f0-9]{64}$/.test(token)
-
     ) {
 
         return next(
-
             new ApiError(
                 404,
                 "Invoice not found"
             )
-
         );
 
     }
@@ -109,12 +86,10 @@ function validateUuid(parameter) {
         if (!result.success) {
 
             return next(
-
                 new ApiError(
                     400,
                     `Invalid ${parameter}`
                 )
-
             );
 
         }
@@ -275,13 +250,9 @@ router.use(
     authenticate,
 
     authorize(
-
         "ADMIN",
-
         "AGENT",
-
         "SUPER_TECHNICIAN"
-
     )
 
 );
@@ -345,6 +316,16 @@ router.post(
     "/:id/publish",
 
     validateUuid("id"),
+
+    (req, res, next) => {
+
+        req.body ??= {};
+
+        return next();
+
+    },
+
+    validate(publishInvoiceSchema),
 
     publishInvoice
 

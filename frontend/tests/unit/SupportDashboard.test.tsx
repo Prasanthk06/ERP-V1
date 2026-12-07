@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { AboutNavbar } from '@/components/about/AboutNavbar';
 import { AdminLayout } from '@/components/dashboard/AdminLayout';
+import { AdminEmployeesPage } from '@/pages/admin/AdminEmployeesPage';
 import { AdminDashboardPage } from '@/pages/admin/AdminDashboardPage';
 import { apiClient } from '@/services/api';
 import { useAppStore } from '@/store/useAppStore';
@@ -64,6 +65,12 @@ describe('Sidebar Navigation, Role Isolation & Real-Time Support Portals', () =>
           },
         };
       }
+      if (url === '/agent/metrics') {
+        return { data: { success: true, data: {
+          completedProjects: 3,
+          earnings: [{ currency: 'USD', amount: 125 }, { currency: 'CAD', amount: 80 }],
+        } } };
+      }
       if (url === '/agent/sessions') {
         return {
           data: {
@@ -100,7 +107,8 @@ describe('Sidebar Navigation, Role Isolation & Real-Time Support Portals', () =>
     );
 
     expect(screen.getByRole('link', { name: 'Support Dashboard' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Support Sessions' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Customer Management' })).toHaveAttribute('href', '/employee/customers');
+    expect(screen.queryByRole('link', { name: 'Generate New Invoice' })).not.toBeInTheDocument();
 
     // Employees must NOT have access to full Admin modules
     expect(screen.queryByRole('link', { name: 'Customers' })).not.toBeInTheDocument();
@@ -110,11 +118,16 @@ describe('Sidebar Navigation, Role Isolation & Real-Time Support Portals', () =>
     expect(screen.queryByRole('link', { name: 'Onboarding Intake' })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Settings' })).not.toBeInTheDocument();
 
-    expect(await screen.findByText(/Session Status Breakdown/i)).toBeInTheDocument();
-    expect(screen.getByText(/Support Categories/i)).toBeInTheDocument();
-    expect(screen.getByText(/Assistance Modes/i)).toBeInTheDocument();
-    expect(await screen.findByText(/Customer #1000001/i)).toBeInTheDocument();
-    expect(screen.getByText(/Live Sync \(4s\)/i)).toBeInTheDocument();
+    expect(await screen.findByText('$125.00')).toBeInTheDocument();
+    expect(screen.getByText('CA$80.00')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Customer Management' })).toBeInTheDocument();
+    expect(screen.queryByText(/Customer #1000001/i)).not.toBeInTheDocument();
+
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('textbox', { name: 'Search customer cases' }), 'Morgan');
+    await user.click(screen.getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('dialog', { name: 'Edit customer and resolution' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Assign employee' })).not.toBeInTheDocument();
   });
 
   it('grants Admin complete CRM sidebar links and dispatch roster', async () => {
@@ -132,6 +145,14 @@ describe('Sidebar Navigation, Role Isolation & Real-Time Support Portals', () =>
     });
 
     vi.spyOn(apiClient, 'get').mockImplementation(async (url: string) => {
+      if (url === '/admin/technicians') {
+        return { data: { success: true, data: [{
+          id: 'tech-1', name: 'Alex Mercer', email: 'agent@example.com', role: 'AGENT',
+          active: true, maxConcurrentCalls: 2, activeCallCount: 0,
+          lastAssignedAt: null, availability: 'AVAILABLE', completedProjects: 4,
+          earnings: [{ currency: 'USD', amount: 110 }],
+        }] } };
+      }
       if (url === '/admin/dashboard') {
         return {
           data: {
@@ -167,6 +188,7 @@ describe('Sidebar Navigation, Role Isolation & Real-Time Support Portals', () =>
           <Routes>
             <Route element={<AdminLayout />}>
               <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+              <Route path="/admin/employees" element={<AdminEmployeesPage />} />
             </Route>
           </Routes>
         </MemoryRouter>
@@ -174,13 +196,13 @@ describe('Sidebar Navigation, Role Isolation & Real-Time Support Portals', () =>
     );
 
     expect(screen.getByRole('link', { name: 'Customers' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Services' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Orders & Invoices' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Payments' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Onboarding Intake' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Support Sessions' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
 
-    expect(await screen.findByText(/Live Employee & Escalation Roster/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Generate New Invoice' })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('link', { name: 'Employees' }));
+    expect(await screen.findByText('Alex Mercer')).toBeInTheDocument();
+    expect(screen.getByText('4 Projects')).toBeInTheDocument();
   });
 });

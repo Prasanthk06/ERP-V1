@@ -73,7 +73,7 @@ export const HeroNavbar: React.FC<HeroNavbarProps> = ({
               onNavigateHome();
             }}
             className="hero-nav-logo inline-flex items-center rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF]"
-            aria-label="Lin and S Corporation Home"
+            aria-label="Novaline Labs Home"
           >
             <BrandLogo variant={scrolled && !menuOpen ? 'dark' : 'light'} compact />
           </a>

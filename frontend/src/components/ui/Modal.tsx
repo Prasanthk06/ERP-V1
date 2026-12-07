@@ -11,7 +11,7 @@ interface ModalProps {
   description?: string;
   children: React.ReactNode;
   size?: 'md' | 'lg' | 'xl';
-  variant?: 'modal' | 'drawer';
+  variant?: 'modal' | 'drawer' | 'fullscreen';
 }
 
 export const Modal: React.FC<ModalProps> = ({
@@ -69,7 +69,7 @@ export const Modal: React.FC<ModalProps> = ({
         >
           <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
             <div>
-              <h2 className="text-lg font-bold text-navy-900">{title}</h2>
+              <h2 className="break-all text-lg font-bold text-navy-900">{title}</h2>
               {description && <p className="mt-1 text-sm text-slate-600">{description}</p>}
             </div>
             <button
@@ -89,7 +89,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
+      className={cn('fixed inset-0 z-50 flex items-center justify-center', variant !== 'fullscreen' && 'p-4')}
       role="dialog"
       aria-modal="true"
       aria-label={title}
@@ -107,13 +107,13 @@ export const Modal: React.FC<ModalProps> = ({
         animate={{ scale: 1, opacity: 1 }}
         transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
         className={cn(
-          'relative z-10 flex max-h-[90vh] w-full flex-col rounded-sm border border-slate-200 bg-white shadow-elevated',
-          sizeMap[size]
+          'relative z-10 flex w-full flex-col bg-white',
+          variant === 'fullscreen' ? 'h-[100dvh]' : cn('max-h-[90vh] rounded-sm border border-slate-200 shadow-elevated', sizeMap[size])
         )}
       >
         <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
           <div>
-            <h2 className="text-lg font-bold text-navy-900">{title}</h2>
+            <h2 className="break-all text-lg font-bold text-navy-900">{title}</h2>
             {description && <p className="mt-1 text-sm text-slate-600">{description}</p>}
           </div>
           <button

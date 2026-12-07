@@ -1,8 +1,8 @@
 
 import prisma from "../config/prisma.js";
-
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
+import { z } from "zod";
 
 import {
     sendInvoiceEmail
@@ -16,14 +16,54 @@ import {
     calculateInvoice,
     generateInvoiceNumber,
     generateInvoiceToken,
+    getInvoiceDueDate,
+    isInvoiceLinkExpired,
+    validatePaymentValidity,
     hashInvoiceToken
 } from "../services/invoice.service.js";
+
+// ==================== VALIDATION ====================
+
+const uuidSchema = z.string().uuid();
+
+const publishInvoiceSchema = z.object({
+    expiresIn: z.object({
+
+        value: z.number()
+            .int()
+            .min(1)
+            .max(43200),
+
+        unit: z.enum([
+            "MINUTES",
+            "HOURS",
+            "DAYS",
+            "MONTHS"
+        ])
+
+    }).strict().optional()
+
+}).strict();
+
+function validateId(value, label = "ID") {
+
+    const parsed = uuidSchema.safeParse(value);
+
+    if (!parsed.success) {
+        throw new ApiError(
+            400,
+            `Invalid ${label}`
+        );
+    }
+
+    return parsed.data;
+}
 
 // ==================== STAFF AUTHORIZATION ====================
 
 function verifyStaff(user) {
 
-    if (!user || !user.active) {
+    if (!user || !user.active || user.removedAt) {
 
         throw new ApiError(
             401,
@@ -33,8 +73,11 @@ function verifyStaff(user) {
     }
 
     if (
-        !["ADMIN", "AGENT", "SUPER_TECHNICIAN"]
-            .includes(user.role)
+        ![
+            "ADMIN",
+            "AGENT",
+            "SUPER_TECHNICIAN"
+        ].includes(user.role)
     ) {
 
         throw new ApiError(
@@ -43,7 +86,6 @@ function verifyStaff(user) {
         );
 
     }
-
 }
 
 // ==================== SESSION ACCESS ====================
@@ -60,31 +102,22 @@ function invoiceSessionAccess(
         : {};
 
     if (user.role === "ADMIN") {
-
         return statusFilter;
-
     }
 
     if (user.role === "AGENT") {
 
         return {
-
             ...statusFilter,
-
             agentId: user.id
-
         };
 
     }
 
     return {
-
         ...statusFilter,
-
         superTechnicianId: user.id
-
     };
-
 }
 
 // ==================== INVOICE ACCESS ====================
@@ -112,11 +145,12 @@ function invoiceAccess(
             {
                 source: "SUPPORT_SESSION",
 
-                supportSession:
-                    invoiceSessionAccess(
+                supportSession: {
+                    is: invoiceSessionAccess(
                         user,
                         activeOnly
                     )
+                }
             },
 
             {
@@ -132,36 +166,170 @@ function invoiceAccess(
         ]
 
     };
-
 }
+
+// ==================== CUSTOMER ACCESS ====================
+
+function customerAccess(user) {
+
+    verifyStaff(user);
+
+    if (user.role === "ADMIN") {
+        return {};
+    }
+
+    return {
+
+        OR: [
+
+            {
+                supportSessions: {
+                    some: invoiceSessionAccess(user)
+                }
+            },
+
+            {
+                invoices: {
+                    some: {
+                        source: "DIRECT_CALL",
+                        createdById: user.id
+                    }
+                }
+            }
+
+        ]
+
+    };
+}
+
+// ==================== CUSTOMER PROJECTION ====================
+
+const customerSelect = {
+
+    id: true,
+    customerNumber: true,
+    name: true,
+    email: true,
+    phone: true,
+    company: true
+
+};
+
+const publicCustomerSelect = {
+
+    customerNumber: true,
+    name: true
+
+};
+
+// ==================== STAFF INVOICE PROJECTION ====================
+
+const invoiceDetailsInclude = {
+
+    items: true,
+
+    customer: {
+        select: customerSelect
+    },
+
+    createdBy: {
+        select: {
+            id: true,
+            name: true,
+            role: true
+        }
+    },
+
+    supportSession: {
+        select: {
+            id: true,
+            category: true,
+            issue: true,
+            diagnosis: true,
+            status: true,
+
+            customer: {
+                select: customerSelect
+            },
+
+            agent: {
+                select: {
+                    id: true,
+                    name: true
+                }
+            },
+
+            superTechnician: {
+                select: {
+                    id: true,
+                    name: true
+                }
+            },
+
+            closedBy: {
+                select: {
+                    id: true,
+                    name: true
+                }
+            }
+        }
+    }
+
+};
 
 // ==================== SAFE RESPONSE ====================
 
 function sanitizeInvoice(invoice) {
 
     const {
-
         publicTokenHash,
-
         paypalInvoiceId,
-
         paymentUrl,
-
         ...safeInvoice
-
     } = invoice;
 
     return {
-
         ...safeInvoice,
-
         paymentUrl: null
-
     };
-
 }
 
-// ==================== PAYMENT AVAILABILITY ====================
+// ==================== EFFECTIVE PAYMENT DEADLINE ====================
+
+function getEffectiveDeadline(invoice) {
+
+    if (!invoice.publicTokenExpiresAt) {
+        return null;
+    }
+
+    const tokenExpiry = new Date(
+        invoice.publicTokenExpiresAt
+    ).getTime();
+
+    if (!Number.isFinite(tokenExpiry)) {
+        return null;
+    }
+
+    if (!invoice.dueDate) {
+        return new Date(tokenExpiry);
+    }
+
+    const dueDate = new Date(
+        invoice.dueDate
+    ).getTime();
+
+    if (!Number.isFinite(dueDate)) {
+        return null;
+    }
+
+    // Neither deadline can extend the other.
+
+    return new Date(
+        Math.min(tokenExpiry, dueDate)
+    );
+}
+
+// ==================== PAYPAL AVAILABILITY ====================
 
 function isPaymentAvailable(invoice) {
 
@@ -197,40 +365,175 @@ function isPaymentAvailable(invoice) {
 
         paypalConfigured &&
 
-        !invoice.publicTokenRevokedAt &&
-
-        Boolean(invoice.publicTokenExpiresAt) &&
-
-        invoice.publicTokenExpiresAt.getTime() >
-            Date.now() &&
+        !isInvoiceLinkExpired(invoice) &&
 
         invoice.totalAmount.gt(0)
 
     );
-
 }
 
-// ==================== CUSTOMER ACCESS ====================
+// ==================== PAYMENT EXPIRED FLAG ====================
 
-function customerAccess(user) {
+function isPaymentExpired(invoice) {
 
-    verifyStaff(user);
-
-    if (user.role === "ADMIN") {
-
-        return {};
-
+    if (
+        !["SENT", "PROCESSING"]
+            .includes(invoice.status)
+    ) {
+        return false;
     }
+
+    const deadline =
+        getEffectiveDeadline(invoice);
+
+    return Boolean(
+
+        deadline &&
+
+        deadline.getTime() <= Date.now()
+
+    );
+}
+
+// ==================== INVOICE RESPONSE ====================
+
+function formatInvoiceResponse(invoice) {
 
     return {
 
-        supportSessions: {
+        ...sanitizeInvoice(invoice),
 
-            some: invoiceSessionAccess(user)
+        customer:
+            invoice.customer ||
+            invoice.supportSession?.customer ||
+            null,
+
+        serviceDiagnosis:
+            invoice.serviceDiagnosis ||
+            invoice.supportSession?.diagnosis ||
+            null,
+
+        paymentAvailable:
+            isPaymentAvailable(invoice),
+
+        paymentExpired:
+            isPaymentExpired(invoice),
+
+        expiresAt:
+            getEffectiveDeadline(invoice)
+
+    };
+}
+
+// ==================== BUILD INVOICE NOTES ====================
+
+function buildInvoiceNotes({
+
+    technicalIssue,
+    resolutionSummary,
+    durationValue,
+    durationUnit,
+    notes
+
+}) {
+
+    const unitLabels = {
+
+        MINUTES: "Minute(s)",
+        HOURS: "Hour(s)",
+        DAYS: "Day(s)",
+        MONTHS: "Month(s)"
+
+    };
+
+    const durationLine =
+
+        durationValue && durationUnit
+
+            ? `Service Duration: ${durationValue} ${
+                unitLabels[durationUnit] || durationUnit
+            }`
+
+            : null;
+
+    const issueLine =
+
+        technicalIssue?.trim()
+
+            ? `Technical Issue: ${technicalIssue.trim()}`
+
+            : null;
+
+    const resolutionLine =
+
+        resolutionSummary?.trim()
+
+            ? `Resolution: ${resolutionSummary.trim()}`
+
+            : null;
+
+    const combinedNotes = [
+
+        durationLine,
+        issueLine,
+        resolutionLine,
+        notes?.trim() || null
+
+    ]
+        .filter(Boolean)
+        .join("\n");
+
+    return combinedNotes || null;
+}
+
+// ==================== SERIALIZABLE TRANSACTIONS ====================
+
+async function runSerializableTransaction(callback) {
+
+    const maxAttempts = 3;
+
+    for (
+        let attempt = 1;
+        attempt <= maxAttempts;
+        attempt++
+    ) {
+
+        try {
+
+            return await prisma.$transaction(
+                callback,
+                {
+                    isolationLevel: "Serializable"
+                }
+            );
+
+        } catch (error) {
+
+            if (error.code !== "P2034") {
+                throw error;
+            }
+
+            if (attempt === maxAttempts) {
+
+                throw new ApiError(
+                    409,
+                    "Invoice is being modified. Please retry."
+                );
+
+            }
+
+            await new Promise(resolve => {
+
+                setTimeout(
+                    resolve,
+                    attempt * 100
+                );
+
+            });
 
         }
 
-    };
+    }
 
 }
 
@@ -239,6 +542,8 @@ function customerAccess(user) {
 export const createInvoice = asyncHandler(
 
     async (req, res) => {
+
+        verifyStaff(req.user);
 
         const {
 
@@ -250,9 +555,17 @@ export const createInvoice = asyncHandler(
 
             items,
 
-            taxAmount,
+            taxAmount = "0",
 
-            discount,
+            discount = "0",
+
+            technicalIssue,
+
+            resolutionSummary,
+
+            durationValue,
+
+            durationUnit,
 
             notes,
 
@@ -260,9 +573,18 @@ export const createInvoice = asyncHandler(
 
         } = req.body;
 
+        validateId(
+            supportSessionId,
+            "support session ID"
+        );
+
         validatePaymentRegion(
             billingCountry,
             currency
+        );
+
+        validatePaymentValidity(
+            paymentValidityMinutes
         );
 
         const calculated = calculateInvoice(
@@ -271,149 +593,256 @@ export const createInvoice = asyncHandler(
             discount
         );
 
-        const invoice = await prisma.$transaction(
+        const combinedNotes =
+            buildInvoiceNotes({
 
-            async tx => {
+                technicalIssue,
 
-                const sessionWhere = {
+                resolutionSummary,
 
-                    id: supportSessionId,
+                durationValue,
 
-                    ...invoiceSessionAccess(
-                        req.user,
-                        true
-                    )
+                durationUnit,
 
-                };
+                notes
 
-                const locked =
-                    await tx.supportSession.updateMany({
+            });
 
-                        where: sessionWhere,
+        const invoice =
+            await runSerializableTransaction(
+
+                async tx => {
+
+                    // ==================== LOCK SESSION ====================
+
+                    const sessionWhere = {
+
+                        id: supportSessionId,
+
+                        ...invoiceSessionAccess(
+                            req.user,
+                            true
+                        )
+
+                    };
+
+                    const locked =
+                        await tx.supportSession.updateMany({
+
+                            where: sessionWhere,
+
+                            data: {
+                                updatedAt: new Date()
+                            }
+
+                        });
+
+                    if (locked.count !== 1) {
+
+                        throw new ApiError(
+                            404,
+                            "Active assigned session not found"
+                        );
+
+                    }
+
+                    const session =
+                        await tx.supportSession.findUnique({
+
+                            where: {
+                                id: supportSessionId
+                            }
+
+                        });
+
+                    if (!session) {
+
+                        throw new ApiError(
+                            404,
+                            "Support session not found"
+                        );
+
+                    }
+
+                    // ==================== PREVENT DUPLICATES ====================
+
+                    const existing =
+                        await tx.invoice.findFirst({
+
+                            where: {
+
+                                supportSessionId,
+
+                                status: {
+                                    not: "CANCELLED"
+                                }
+
+                            },
+
+                            select: {
+                                id: true,
+                                status: true
+                            }
+
+                        });
+
+                    if (existing) {
+
+                        throw new ApiError(
+
+                            409,
+
+                            existing.status === "DRAFT"
+
+                                ? "Resume the existing draft invoice for this case"
+
+                                : "An invoice already exists for this support session"
+
+                        );
+
+                    }
+
+                    // ==================== TECHNICAL DIAGNOSIS ====================
+
+                    const resolvedDiagnosis =
+
+                        resolutionSummary?.trim() ||
+
+                        session.diagnosis?.trim() ||
+
+                        "";
+
+                    if (
+                        resolvedDiagnosis.length < 5 ||
+                        resolvedDiagnosis.length > 10000
+                    ) {
+
+                        throw new ApiError(
+                            400,
+                            "Record a valid technical diagnosis first"
+                        );
+
+                    }
+
+                    // ==================== UPDATE SESSION RESOLUTION ====================
+
+                    if (
+                        technicalIssue?.trim() ||
+                        resolutionSummary?.trim()
+                    ) {
+
+                        await tx.supportSession.update({
+
+                            where: {
+                                id: supportSessionId
+                            },
+
+                            data: {
+
+                                ...(technicalIssue?.trim()
+
+                                    ? {
+                                        issue:
+                                            technicalIssue.trim()
+                                    }
+
+                                    : {}),
+
+                                ...(resolutionSummary?.trim()
+
+                                    ? {
+                                        diagnosis:
+                                            resolvedDiagnosis
+                                    }
+
+                                    : {})
+
+                            }
+
+                        });
+
+                    }
+
+                    // ==================== CREATE INVOICE ====================
+
+                    return tx.invoice.create({
 
                         data: {
-                            updatedAt: new Date()
-                        }
 
-                    });
-
-                if (!locked.count) {
-
-                    throw new ApiError(
-                        404,
-                        "Active assigned session not found"
-                    );
-
-                }
-
-                const session =
-                    await tx.supportSession.findUnique({
-
-                        where: {
-                            id: supportSessionId
-                        }
-
-                    });
-
-                if (!session?.diagnosis?.trim()) {
-
-                    throw new ApiError(
-                        400,
-                        "Record technical diagnosis first"
-                    );
-
-                }
-
-                const existing =
-                    await tx.invoice.findFirst({
-
-                        where: {
+                            invoiceNumber:
+                                generateInvoiceNumber(),
 
                             supportSessionId,
 
-                            status: {
-                                not: "CANCELLED"
+                            customerId:
+                                session.customerId,
+
+                            createdById:
+                                req.user.id,
+
+                            source:
+                                "SUPPORT_SESSION",
+
+                            serviceDiagnosis:
+                                resolvedDiagnosis,
+
+                            billingCountry,
+
+                            currency,
+
+                            subtotal:
+                                calculated.subtotal,
+
+                            taxAmount:
+                                calculated.taxAmount,
+
+                            discount:
+                                calculated.discount,
+
+                            totalAmount:
+                                calculated.totalAmount,
+
+                            notes:
+                                combinedNotes,
+
+                            paymentValidityMinutes,
+
+                            status: "DRAFT",
+
+                            items: {
+                                create: calculated.items
                             }
 
-                        }
+                        },
+
+                        include:
+                            invoiceDetailsInclude
 
                     });
 
-                if (existing) {
-
-                    throw new ApiError(
-                        409,
-                        "Invoice already exists for this session"
-                    );
-
                 }
 
-                return tx.invoice.create({
+            );
 
-                    data: {
-
-                        invoiceNumber:
-                            generateInvoiceNumber(),
-
-                        supportSessionId,
-
-                        customerId:
-                            session.customerId,
-
-                        createdById:
-                            req.user.id,
-
-                        source:
-                            "SUPPORT_SESSION",
-
-                        serviceDiagnosis:
-                            session.diagnosis,
-
-                        billingCountry,
-
-                        currency,
-
-                        subtotal:
-                            calculated.subtotal,
-
-                        taxAmount:
-                            calculated.taxAmount,
-
-                        discount:
-                            calculated.discount,
-
-                        totalAmount:
-                            calculated.totalAmount,
-
-                        paymentValidityMinutes,
-
-                        notes,
-
-                        status: "DRAFT",
-
-                        items: {
-                            create: calculated.items
-                        }
-
-                    },
-
-                    include: {
-                        items: true
-                    }
-
-                });
-
+        console.info(
+            "[SECURITY] Session invoice created",
+            {
+                invoiceId: invoice.id,
+                staffId: req.user.id,
+                supportSessionId,
+                timestamp: new Date().toISOString()
             }
-
         );
 
-        res.status(201).json({
+        return res.status(201).json({
 
             success: true,
 
-            message: "Invoice created successfully",
+            message:
+                "Invoice created successfully",
 
-            data: sanitizeInvoice(invoice)
+            data:
+                formatInvoiceResponse(invoice)
 
         });
 
@@ -435,15 +864,23 @@ export const createStandaloneInvoice = asyncHandler(
 
             serviceDiagnosis,
 
+            technicalIssue,
+
+            resolutionSummary,
+
+            durationValue,
+
+            durationUnit,
+
             billingCountry,
 
             currency,
 
             items,
 
-            taxAmount,
+            taxAmount = "0",
 
-            discount,
+            discount = "0",
 
             notes,
 
@@ -451,10 +888,39 @@ export const createStandaloneInvoice = asyncHandler(
 
         } = req.body;
 
+        validateId(
+            customerId,
+            "customer ID"
+        );
+
         validatePaymentRegion(
             billingCountry,
             currency
         );
+
+        validatePaymentValidity(
+            paymentValidityMinutes
+        );
+
+        const resolvedDiagnosis =
+
+            resolutionSummary?.trim() ||
+
+            serviceDiagnosis?.trim() ||
+
+            "";
+
+        if (
+            resolvedDiagnosis.length < 5 ||
+            resolvedDiagnosis.length > 10000
+        ) {
+
+            throw new ApiError(
+                400,
+                "A valid technical diagnosis is required"
+            );
+
+        }
 
         const calculated = calculateInvoice(
             items,
@@ -462,116 +928,152 @@ export const createStandaloneInvoice = asyncHandler(
             discount
         );
 
-        const invoice = await prisma.$transaction(
+        const combinedNotes =
+            buildInvoiceNotes({
 
-            async tx => {
+                technicalIssue,
 
-                const customer =
-                    await tx.customer.findFirst({
+                resolutionSummary,
 
-                        where: {
+                durationValue,
 
-                            id: customerId,
+                durationUnit,
 
-                            ...customerAccess(req.user)
+                notes
+
+            });
+
+        const invoice =
+            await runSerializableTransaction(
+
+                async tx => {
+
+                    // ==================== VERIFY CUSTOMER ACCESS ====================
+
+                    const customer =
+                        await tx.customer.findFirst({
+
+                            where: {
+
+                                id: customerId,
+
+                                ...customerAccess(req.user)
+
+                            },
+
+                            select: {
+                                id: true,
+                                customerNumber: true,
+                                name: true,
+                                email: true
+                            }
+
+                        });
+
+                    if (!customer) {
+
+                        throw new ApiError(
+                            404,
+                            "Customer not found or access denied"
+                        );
+
+                    }
+
+                    if (
+                        !customer.email ||
+                        !z.string().email()
+                            .safeParse(customer.email).success
+                    ) {
+
+                        throw new ApiError(
+                            400,
+                            "A valid customer email is required"
+                        );
+
+                    }
+
+                    // ==================== CREATE DIRECT INVOICE ====================
+
+                    return tx.invoice.create({
+
+                        data: {
+
+                            invoiceNumber:
+                                generateInvoiceNumber(),
+
+                            customerId:
+                                customer.id,
+
+                            supportSessionId:
+                                null,
+
+                            createdById:
+                                req.user.id,
+
+                            source:
+                                "DIRECT_CALL",
+
+                            serviceDiagnosis:
+                                resolvedDiagnosis,
+
+                            billingCountry,
+
+                            currency,
+
+                            subtotal:
+                                calculated.subtotal,
+
+                            taxAmount:
+                                calculated.taxAmount,
+
+                            discount:
+                                calculated.discount,
+
+                            totalAmount:
+                                calculated.totalAmount,
+
+                            notes:
+                                combinedNotes,
+
+                            paymentValidityMinutes,
+
+                            status:
+                                "DRAFT",
+
+                            items: {
+                                create: calculated.items
+                            }
 
                         },
 
-                        select: {
-
-                            id: true,
-
-                            customerNumber: true,
-
-                            name: true,
-
-                            email: true
-
-                        }
+                        include:
+                            invoiceDetailsInclude
 
                     });
 
-                if (!customer) {
-
-                    throw new ApiError(
-                        404,
-                        "Customer not found or access denied"
-                    );
-
                 }
 
-                if (!customer.email) {
+            );
 
-                    throw new ApiError(
-                        400,
-                        "Customer email is required"
-                    );
-
-                }
-
-                return tx.invoice.create({
-
-                    data: {
-
-                        invoiceNumber:
-                            generateInvoiceNumber(),
-
-                        customerId: customer.id,
-
-                        supportSessionId: null,
-
-                        createdById: req.user.id,
-
-                        source: "DIRECT_CALL",
-
-                        serviceDiagnosis,
-
-                        billingCountry,
-
-                        currency,
-
-                        subtotal:
-                            calculated.subtotal,
-
-                        taxAmount:
-                            calculated.taxAmount,
-
-                        discount:
-                            calculated.discount,
-
-                        totalAmount:
-                            calculated.totalAmount,
-
-                        paymentValidityMinutes,
-
-                        notes,
-
-                        status: "DRAFT",
-
-                        items: {
-                            create: calculated.items
-                        }
-
-                    },
-
-                    include: {
-                        items: true
-                    }
-
-                });
-
+        console.info(
+            "[SECURITY] Standalone invoice created",
+            {
+                invoiceId: invoice.id,
+                customerId,
+                staffId: req.user.id,
+                timestamp: new Date().toISOString()
             }
-
         );
 
-        res.status(201).json({
+        return res.status(201).json({
 
             success: true,
 
             message:
                 "Standalone invoice created successfully",
 
-            data: sanitizeInvoice(invoice)
+            data:
+                formatInvoiceResponse(invoice)
 
         });
 
@@ -585,84 +1087,24 @@ export const getInvoiceById = asyncHandler(
 
     async (req, res) => {
 
+        const invoiceId = validateId(
+            req.params.id,
+            "invoice ID"
+        );
+
         const invoice =
             await prisma.invoice.findFirst({
 
                 where: {
 
-                    id: req.params.id,
+                    id: invoiceId,
 
                     ...invoiceAccess(req.user)
 
                 },
 
-                include: {
-
-                    items: true,
-
-                    customer: {
-
-                        select: {
-
-                            id: true,
-
-                            customerNumber: true,
-
-                            name: true,
-
-                            email: true,
-
-                            phone: true
-
-                        }
-
-                    },
-
-                    createdBy: {
-
-                        select: {
-
-                            id: true,
-
-                            name: true,
-
-                            role: true
-
-                        }
-
-                    },
-
-                    supportSession: {
-
-                        select: {
-
-                            id: true,
-
-                            category: true,
-
-                            diagnosis: true,
-
-                            customer: {
-
-                                select: {
-
-                                    customerNumber: true,
-
-                                    name: true,
-
-                                    email: true,
-
-                                    phone: true
-
-                                }
-
-                            }
-
-                        }
-
-                    }
-
-                }
+                include:
+                    invoiceDetailsInclude
 
             });
 
@@ -675,30 +1117,17 @@ export const getInvoiceById = asyncHandler(
 
         }
 
-        res.status(200).json({
+        res.set(
+            "Cache-Control",
+            "no-store"
+        );
+
+        return res.status(200).json({
 
             success: true,
 
-            data: {
-
-                ...sanitizeInvoice(invoice),
-
-                paymentAvailable:
-                    isPaymentAvailable(invoice),
-
-                paymentExpired:
-
-                    Boolean(
-                        invoice.publicTokenExpiresAt
-                    ) &&
-
-                    invoice.publicTokenExpiresAt
-                        .getTime() <= Date.now() &&
-
-                    ["SENT", "PROCESSING"]
-                        .includes(invoice.status)
-
-            }
+            data:
+                formatInvoiceResponse(invoice)
 
         });
 
@@ -714,11 +1143,20 @@ export const getCustomerInvoices = asyncHandler(
 
         verifyStaff(req.user);
 
+        const customerId = validateId(
+            req.params.customerId,
+            "customer ID"
+        );
+
         const customer =
-            await prisma.customer.findUnique({
+            await prisma.customer.findFirst({
 
                 where: {
-                    id: req.params.customerId
+
+                    id: customerId,
+
+                    ...customerAccess(req.user)
+
                 },
 
                 select: {
@@ -731,7 +1169,7 @@ export const getCustomerInvoices = asyncHandler(
 
             throw new ApiError(
                 404,
-                "Customer not found"
+                "Customer not found or access denied"
             );
 
         }
@@ -757,6 +1195,12 @@ export const getCustomerInvoices = asyncHandler(
 
                     status: true,
 
+                    supportSessionId: true,
+
+                    customerId: true,
+
+                    createdById: true,
+
                     currency: true,
 
                     billingCountry: true,
@@ -768,6 +1212,8 @@ export const getCustomerInvoices = asyncHandler(
                     publicTokenExpiresAt: true,
 
                     publicTokenRevokedAt: true,
+
+                    dueDate: true,
 
                     createdAt: true,
 
@@ -785,40 +1231,12 @@ export const getCustomerInvoices = asyncHandler(
 
             });
 
-        if (
-            req.user.role !== "ADMIN" &&
-            invoices.length === 0
-        ) {
+        res.set(
+            "Cache-Control",
+            "no-store"
+        );
 
-            const allowedCustomer =
-                await prisma.customer.findFirst({
-
-                    where: {
-
-                        id: customer.id,
-
-                        ...customerAccess(req.user)
-
-                    },
-
-                    select: {
-                        id: true
-                    }
-
-                });
-
-            if (!allowedCustomer) {
-
-                throw new ApiError(
-                    404,
-                    "Customer not found or access denied"
-                );
-
-            }
-
-        }
-
-        res.status(200).json({
+        return res.status(200).json({
 
             success: true,
 
@@ -826,20 +1244,16 @@ export const getCustomerInvoices = asyncHandler(
 
                 ...invoice,
 
+                paymentUrl: null,
+
                 paymentAvailable:
                     isPaymentAvailable(invoice),
 
                 paymentExpired:
+                    isPaymentExpired(invoice),
 
-                    Boolean(
-                        invoice.publicTokenExpiresAt
-                    ) &&
-
-                    invoice.publicTokenExpiresAt
-                        .getTime() <= Date.now() &&
-
-                    ["SENT", "PROCESSING"]
-                        .includes(invoice.status)
+                expiresAt:
+                    getEffectiveDeadline(invoice)
 
             }))
 
@@ -855,198 +1269,271 @@ export const publishInvoice = asyncHandler(
 
     async (req, res) => {
 
+        verifyStaff(req.user);
+
+        const invoiceId = validateId(
+            req.params.id,
+            "invoice ID"
+        );
+
+        const parsed =
+            publishInvoiceSchema.safeParse(
+                req.body ?? {}
+            );
+
+        if (!parsed.success) {
+
+            throw new ApiError(
+
+                400,
+
+                parsed.error.issues[0]?.message ||
+                "Invalid invoice publication request"
+
+            );
+
+        }
+
         const publishAccessFilter =
-            invoiceAccess(req.user, true);
+            invoiceAccess(
+                req.user,
+                true
+            );
 
-        const invoice =
-            await prisma.invoice.findFirst({
+        // ==================== TRANSACTION ====================
 
-                where: {
+        const published =
+            await runSerializableTransaction(
 
-                    id: req.params.id,
+                async tx => {
 
-                    ...publishAccessFilter
+                    const invoice =
+                        await tx.invoice.findFirst({
 
-                },
+                            where: {
 
-                include: {
+                                id: invoiceId,
 
-                    customer: {
+                                ...publishAccessFilter
 
-                        select: {
+                            },
 
-                            customerNumber: true,
+                            include:
+                                invoiceDetailsInclude
 
-                            name: true,
+                        });
 
-                            email: true
+                    if (!invoice) {
 
-                        }
-
-                    },
-
-                    supportSession: {
-
-                        select: {
-
-                            customer: {
-
-                                select: {
-
-                                    customerNumber: true,
-
-                                    name: true,
-
-                                    email: true
-
-                                }
-
-                            }
-
-                        }
+                        throw new ApiError(
+                            404,
+                            "Invoice not found or access denied"
+                        );
 
                     }
 
-                }
+                    if (invoice.status !== "DRAFT") {
 
-            });
+                        throw new ApiError(
+                            409,
+                            "Invoice is already published or unavailable"
+                        );
 
-        if (!invoice) {
+                    }
 
-            throw new ApiError(
-                404,
-                "Invoice not found or access denied"
-            );
+                    const customer =
 
-        }
+                        invoice.customer ||
 
-        if (invoice.status !== "DRAFT") {
+                        invoice.supportSession?.customer;
 
-            throw new ApiError(
-                409,
-                "Invoice is already published or unavailable"
-            );
+                    if (
+                        !customer?.email ||
+                        !z.string().email()
+                            .safeParse(customer.email).success
+                    ) {
 
-        }
+                        throw new ApiError(
+                            400,
+                            "Customer email is unavailable or invalid"
+                        );
 
-        const customer =
+                    }
 
-            invoice.customer ||
+                    validatePaymentRegion(
+                        invoice.billingCountry,
+                        invoice.currency
+                    );
 
-            invoice.supportSession?.customer;
+                    if (invoice.totalAmount.lte(0)) {
 
-        if (!customer?.email) {
+                        throw new ApiError(
+                            400,
+                            "Invalid invoice total"
+                        );
 
-            throw new ApiError(
-                400,
-                "Customer email is unavailable"
-            );
+                    }
 
-        }
+                    // ==================== PUBLICATION TIMESTAMP ====================
 
-        const validity =
-            invoice.paymentValidityMinutes;
+                    const sentAt = new Date();
 
-        if (
+                    let validity =
+                        invoice.paymentValidityMinutes;
 
-            !Number.isInteger(validity) ||
+                    // Support friend's publication format:
+                    // expiresIn: { value: 2, unit: "HOURS" }
 
-            validity < 1 ||
+                    if (parsed.data.expiresIn) {
 
-            validity > 43200
+                        const selectedDeadline =
+                            getInvoiceDueDate(
 
-        ) {
+                                parsed.data.expiresIn,
 
-            throw new ApiError(
-                400,
-                "Invalid payment link validity"
-            );
+                                sentAt
 
-        }
+                            );
 
-        // ==================== GENERATE TOKEN ====================
+                        validity =
 
-        const { token, tokenHash } =
-            generateInvoiceToken();
+                            (
+                                selectedDeadline.getTime() -
 
-        const frontendUrl =
-            process.env.FRONTEND_URL ||
-            "http://localhost:5173";
+                                sentAt.getTime()
+                            ) / 60000;
 
-        const invoiceUrl = new URL(
+                    }
 
-            `/invoice/${token}`,
+                    validatePaymentValidity(
+                        validity
+                    );
 
-            frontendUrl
+                    // ==================== GENERATE SECURE TOKEN ====================
 
-        ).toString();
+                    const {
 
-        // ==================== START PAYMENT TIMER ====================
+                        token,
 
-        const sentAt = new Date();
+                        tokenHash,
 
-        const expiresAt = new Date(
+                        expiresAt
 
-            sentAt.getTime() +
+                    } = generateInvoiceToken(
 
-            validity * 60 * 1000
+                        validity,
 
-        );
+                        sentAt
 
-        // ==================== PUBLISH ====================
+                    );
 
-        const updated =
-            await prisma.invoice.updateMany({
+                    // Both deadlines are identical
+                    // for newly published invoices.
 
-                where: {
+                    const dueDate = expiresAt;
 
-                    id: invoice.id,
+                    const frontendUrl =
 
-                    status: "DRAFT",
+                        process.env.FRONTEND_URL ||
 
-                    ...publishAccessFilter
+                        "http://localhost:5173";
 
-                },
+                    const invoiceUrl = new URL(
 
-                data: {
+                        `/invoice/${token}`,
 
-                    publicTokenHash: tokenHash,
+                        frontendUrl
 
-                    publicTokenExpiresAt:
+                    ).toString();
+
+                    // ==================== PUBLISH INVOICE ====================
+
+                    const updated =
+                        await tx.invoice.updateMany({
+
+                            where: {
+
+                                id: invoice.id,
+
+                                status: "DRAFT",
+
+                                updatedAt:
+                                    invoice.updatedAt,
+
+                                ...publishAccessFilter
+
+                            },
+
+                            data: {
+
+                                publicTokenHash:
+                                    tokenHash,
+
+                                publicTokenExpiresAt:
+                                    expiresAt,
+
+                                publicTokenRevokedAt:
+                                    null,
+
+                                paymentValidityMinutes:
+                                    validity,
+
+                                dueDate,
+
+                                status:
+                                    "SENT",
+
+                                sentAt
+
+                            }
+
+                        });
+
+                    if (updated.count !== 1) {
+
+                        throw new ApiError(
+                            409,
+                            "Invoice has changed or has already been published"
+                        );
+
+                    }
+
+                    const publishedInvoice =
+                        await tx.invoice.findUnique({
+
+                            where: {
+                                id: invoice.id
+                            },
+
+                            include:
+                                invoiceDetailsInclude
+
+                        });
+
+                    return {
+
+                        invoice:
+                            publishedInvoice,
+
+                        customer,
+
+                        token,
+
+                        invoiceUrl,
+
+                        validity,
+
                         expiresAt,
 
-                    publicTokenRevokedAt: null,
+                        dueDate,
 
-                    status: "SENT",
+                        sentAt
 
-                    sentAt
+                    };
 
                 }
 
-            });
-
-        if (!updated.count) {
-
-            throw new ApiError(
-                409,
-                "Invoice has already been processed"
             );
-
-        }
-
-        const publishedInvoice = {
-
-            ...invoice,
-
-            status: "SENT",
-
-            sentAt,
-
-            publicTokenExpiresAt: expiresAt,
-
-            publicTokenRevokedAt: null
-
-        };
 
         // ==================== EMAIL DELIVERY ====================
 
@@ -1056,11 +1543,14 @@ export const publishInvoice = asyncHandler(
 
             await sendInvoiceEmail({
 
-                customer,
+                customer:
+                    published.customer,
 
-                invoice: publishedInvoice,
+                invoice:
+                    published.invoice,
 
-                invoiceUrl
+                invoiceUrl:
+                    published.invoiceUrl
 
             });
 
@@ -1070,7 +1560,7 @@ export const publishInvoice = asyncHandler(
 
                 "Invoice email accepted:",
 
-                invoice.invoiceNumber
+                published.invoice.invoiceNumber
 
             );
 
@@ -1080,13 +1570,33 @@ export const publishInvoice = asyncHandler(
 
                 "Invoice email failed:",
 
-                error.code || "EMAIL_SEND_FAILED"
+                error.code ||
+                "EMAIL_SEND_FAILED"
 
             );
 
         }
 
-        res.status(200).json({
+        // ==================== AUDIT LOG ====================
+
+        console.info(
+            "[SECURITY] Invoice published",
+            {
+                invoiceId: published.invoice.id,
+                staffId: req.user.id,
+                validityMinutes: published.validity,
+                expiresAt: published.expiresAt.toISOString()
+            }
+        );
+
+        // ==================== FINAL RESPONSE ====================
+
+        res.set(
+            "Cache-Control",
+            "no-store"
+        );
+
+        return res.status(200).json({
 
             success: true,
 
@@ -1100,44 +1610,68 @@ export const publishInvoice = asyncHandler(
 
             data: {
 
-                invoiceId: invoice.id,
+                invoiceId:
+                    published.invoice.id,
 
                 invoiceNumber:
-                    invoice.invoiceNumber,
+                    published.invoice.invoiceNumber,
 
-                invoiceUrl,
+                invoiceUrl:
+                    published.invoiceUrl,
 
-                publicToken: token,
+                publicToken:
+                    published.token,
 
-                totalAmount: invoice.totalAmount,
+                source:
+                    published.invoice.source,
 
-                currency: invoice.currency,
+                totalAmount:
+                    published.invoice.totalAmount,
+
+                currency:
+                    published.invoice.currency,
 
                 billingCountry:
-                    invoice.billingCountry,
+                    published.invoice.billingCountry,
 
-                source: invoice.source,
-
-                paymentUrl: null,
+                paymentUrl:
+                    null,
 
                 paymentAvailable:
                     isPaymentAvailable(
-                        publishedInvoice
+                        published.invoice
                     ),
 
-                paymentValidityMinutes: validity,
+                paymentExpired:
+                    isPaymentExpired(
+                        published.invoice
+                    ),
 
-                expiresAt,
+                paymentValidityMinutes:
+                    published.validity,
 
-                publicTokenExpiresAt: expiresAt,
+                dueDate:
+                    published.dueDate,
 
-                serverTime: new Date(),
+                expiresAt:
+                    published.expiresAt,
+
+                publicTokenExpiresAt:
+                    published.expiresAt,
+
+                sentAt:
+                    published.sentAt,
+
+                serverTime:
+                    new Date(),
 
                 emailStatus,
 
-                emailRecipient: customer.email,
+                emailRecipient:
+                    published.customer.email,
 
-                status: "SENT"
+                status:
+                    published.invoice.status
 
             }
 
@@ -1178,12 +1712,11 @@ export const getPublicInvoice = asyncHandler(
                     publicTokenHash:
                         hashInvoiceToken(token),
 
-                    publicTokenRevokedAt: null,
+                    publicTokenRevokedAt:
+                        null,
 
                     publicTokenExpiresAt: {
-
                         gt: new Date()
-
                     },
 
                     status: {
@@ -1239,13 +1772,8 @@ export const getPublicInvoice = asyncHandler(
 
                     customer: {
 
-                        select: {
-
-                            customerNumber: true,
-
-                            name: true
-
-                        }
+                        select:
+                            publicCustomerSelect
 
                     },
 
@@ -1275,13 +1803,8 @@ export const getPublicInvoice = asyncHandler(
 
                             customer: {
 
-                                select: {
-
-                                    customerNumber: true,
-
-                                    name: true
-
-                                }
+                                select:
+                                    publicCustomerSelect
 
                             }
 
@@ -1318,30 +1841,43 @@ export const getPublicInvoice = asyncHandler(
 
             null;
 
-        const serverTime = new Date();
+        const serverTime =
+            new Date();
 
-        const remainingSeconds = Math.max(
+        const expiresAt =
+            getEffectiveDeadline(invoice);
 
-            0,
+        const remainingSeconds = expiresAt
 
-            Math.ceil(
+            ? Math.max(
 
-                (
-                    invoice.publicTokenExpiresAt
-                        .getTime() -
+                0,
 
-                    serverTime.getTime()
-                ) / 1000
+                Math.ceil(
+
+                    (
+                        expiresAt.getTime() -
+
+                        serverTime.getTime()
+                    ) / 1000
+
+                )
 
             )
 
+            : 0;
+
+        res.set(
+            "Cache-Control",
+            "no-store"
         );
 
-        res.set("Cache-Control", "no-store");
+        res.set(
+            "Referrer-Policy",
+            "no-referrer"
+        );
 
-        res.set("Referrer-Policy", "no-referrer");
-
-        res.status(200).json({
+        return res.status(200).json({
 
             success: true,
 
@@ -1351,15 +1887,19 @@ export const getPublicInvoice = asyncHandler(
 
                 customer,
 
-                serviceDiagnosis: diagnosis,
+                serviceDiagnosis:
+                    diagnosis,
 
-                paymentUrl: null,
+                paymentUrl:
+                    null,
 
                 paymentAvailable:
                     isPaymentAvailable(invoice),
 
-                expiresAt:
-                    invoice.publicTokenExpiresAt,
+                paymentExpired:
+                    isPaymentExpired(invoice),
+
+                expiresAt,
 
                 serverTime,
 

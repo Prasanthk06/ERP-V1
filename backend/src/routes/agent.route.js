@@ -3,9 +3,12 @@ import express from "express";
 import {
     getPendingSessions,
     getAssignedSessions,
+    getAgentMetrics,
     getSessionDetails,
     updateDiagnosis,
-    closeSession
+    closeSession,
+    editSessionCustomerAndResolution,
+    getAgentCustomers,
 } from "../controllers/support.controller.js";
 
 import {
@@ -16,7 +19,8 @@ import {
 import validate from "../middleware/validate.middleware.js";
 
 import {
-    diagnosisSchema
+    diagnosisSchema,
+    editSupportCaseSchema
 } from "../validators/support.validator.js";
 
 const router = express.Router();
@@ -43,6 +47,8 @@ router.get(
     getAssignedSessions
 );
 
+router.get("/metrics", getAgentMetrics);
+
 // ==================== SESSION DETAILS ====================
 
 router.get(
@@ -64,5 +70,22 @@ router.patch(
     "/close/:id",
     closeSession
 );
+
+// ==================== EDIT CUSTOMER & RESOLUTION ====================
+
+router.patch(
+    "/sessions/:id/edit",
+    validate(editSupportCaseSchema),
+    editSessionCustomerAndResolution
+);
+
+// ==================== ROLE-SCOPED CUSTOMERS ====================
+
+router.get(
+    "/customers",
+    getAgentCustomers
+);
+
+router.get('/customers/:id', getAgentCustomers);
 
 export default router;

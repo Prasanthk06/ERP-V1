@@ -188,9 +188,14 @@ export const InvoicePage: React.FC = () => {
   const [remainingSeconds, setRemainingSeconds] = useState<number | null>(null);
 
   const updateInvoice = useCallback((value: PublicInvoice) => {
-    const expiresAt = Date.parse(value.expiresAt ?? value.publicTokenExpiresAt ?? '');
+    // Use the earliest deadline; a due date must never extend token validity.
+    const tokenExpiry = Date.parse(value.publicTokenExpiresAt ?? value.expiresAt ?? '');
+    const effectiveExpiry = Date.parse(value.expiresAt ?? value.publicTokenExpiresAt ?? '');
+    const dueDate = value.dueDate == null ? Infinity : Date.parse(value.dueDate);
+    const expiresAt = Math.min(tokenExpiry, effectiveExpiry, dueDate);
     const serverTime = Date.parse(value.serverTime ?? '');
-    const remainingMs = Number.isFinite(expiresAt) && Number.isFinite(serverTime)
+    const remainingMs = !value.publicTokenRevokedAt && !value.paymentExpired &&
+      Number.isFinite(expiresAt) && Number.isFinite(serverTime)
       ? Math.max(0, expiresAt - serverTime)
       : 0;
 
@@ -759,6 +764,12 @@ export const InvoicePage: React.FC = () => {
   const category = invoice.supportSession?.category ??
     (invoice.source === 'DIRECT_CALL' ? 'Direct telephone support' : 'Not recorded');
   const diagnosis = invoice.serviceDiagnosis ?? invoice.supportSession?.diagnosis ?? 'Not recorded';
+  const deadlineCandidates = [invoice.expiresAt, invoice.publicTokenExpiresAt, invoice.dueDate]
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => Date.parse(value));
+  const effectiveDeadline = deadlineCandidates.length && deadlineCandidates.every(Number.isFinite)
+    ? new Date(Math.min(...deadlineCandidates))
+    : null;
   const seconds = remainingSeconds ?? 0;
   const countdown = [Math.floor(seconds / 3600), Math.floor((seconds % 3600) / 60), seconds % 60]
     .map(part => String(part).padStart(2, '0')).join(':');
@@ -781,7 +792,7 @@ export const InvoicePage: React.FC = () => {
   } : getStatusMeta(invoice.status, canPay);
 
   const issuedDate =
-    new Date(invoice.createdAt).toLocaleDateString(
+    new Date(invoice.sentAt ?? invoice.createdAt).toLocaleDateString(
       'en-GB',
       {
         day: '2-digit',
@@ -791,7 +802,7 @@ export const InvoicePage: React.FC = () => {
     );
 
   const shortDate =
-    new Date(invoice.createdAt).toLocaleDateString(
+    new Date(invoice.sentAt ?? invoice.createdAt).toLocaleDateString(
       'en-GB'
     );
 
@@ -1492,9 +1503,9 @@ export const InvoicePage: React.FC = () => {
                   {countdown}
                 </p>
                 <p className="text-[10px]">Hours : Minutes : Seconds</p>
-                {invoice.expiresAt && (
+                {effectiveDeadline && (
                   <p className="mt-1 text-[11px]">
-                    Deadline: {new Date(invoice.expiresAt).toLocaleString()}
+                    Deadline: {effectiveDeadline.toLocaleString()}
                   </p>
                 )}
               </div>

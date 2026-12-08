@@ -3,7 +3,6 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
-
 import prisma from "./config/prisma.js";
 
 // ==================== ROUTE IMPORTS ====================
@@ -64,7 +63,6 @@ const apiLimiter = rateLimit({
         message: "Too many requests. Try again later."
     }
 });
-
 const supportLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 120,

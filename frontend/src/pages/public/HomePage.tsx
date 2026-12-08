@@ -22,7 +22,7 @@ export const HomePage: React.FC = () => {
 
   const { data: services = [] } = useQuery({
     queryKey: ['public-services'],
-    queryFn: () => customerService.getServices(),
+    queryFn: () => customerService.getPublicServices(),
   });
 
   useEffect(() => {

@@ -124,6 +124,12 @@ describe('Sidebar Navigation, Role Isolation & Real-Time Support Portals', () =>
     expect(screen.queryByText(/Customer #1000001/i)).not.toBeInTheDocument();
 
     const user = userEvent.setup();
+    const statusFilter = screen.getByRole('button', { name: 'Completed 0' });
+    await user.click(statusFilter);
+    expect(statusFilter).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText('No matching cases.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(statusFilter).toHaveAttribute('aria-pressed', 'false');
     await user.type(screen.getByRole('textbox', { name: 'Search customer cases' }), 'Morgan');
     await user.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('dialog', { name: 'Edit customer and resolution' })).toBeInTheDocument();

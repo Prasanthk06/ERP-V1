@@ -36,7 +36,7 @@ export const ServicesSection: React.FC = () => {
     refetch,
   } = useQuery({
     queryKey: ['public-services'],
-    queryFn: () => customerService.getServices(),
+    queryFn: () => customerService.getPublicServices(),
   });
 
   useServiceCarouselAnimations(

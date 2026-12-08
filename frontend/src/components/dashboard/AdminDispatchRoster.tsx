@@ -10,13 +10,31 @@ export interface StaffMember {
   name: string;
   email: string;
   role: 'AGENT' | 'SUPER_TECHNICIAN' | 'ADMIN';
+
   active: boolean;
+
+  // Employee presence
+  online?: boolean;
+  presenceStatus?: 'ONLINE' | 'OFFLINE' | 'BUSY' | 'DISABLED';
+  lastSeenAt?: string | null;
+
   maxConcurrentCalls: number;
   activeCallCount: number;
+
   completedProjects?: number;
-  earnings?: Array<{ currency: string; amount: number }>;
+
+  earnings?: Array<{
+    currency: string;
+    amount: number;
+  }>;
+
   lastAssignedAt: string | null;
-  availability: 'AVAILABLE' | 'BUSY' | 'FULL' | 'INACTIVE';
+
+  availability:
+    | 'AVAILABLE'
+    | 'BUSY'
+    | 'FULL'
+    | 'INACTIVE';
 }
 
 interface AdminDispatchRosterProps {
@@ -28,6 +46,43 @@ const AVAILABILITY_STYLES: Record<StaffMember['availability'], string> = {
   BUSY: 'border-amber-200 bg-amber-50 text-[#D97706]',
   FULL: 'border-red-200 bg-red-50 text-red-700',
   INACTIVE: 'border-slate-200 bg-slate-100 text-slate-500',
+};
+
+const PRESENCE_STYLES = {
+  ONLINE: {
+    label: 'Online',
+    dot: 'bg-emerald-500',
+    text: 'text-emerald-700',
+    background: 'bg-emerald-50 border-emerald-200',
+  },
+
+  BUSY: {
+    label: 'Busy',
+    dot: 'bg-amber-500',
+    text: 'text-amber-700',
+    background: 'bg-amber-50 border-amber-200',
+  },
+
+  OFFLINE: {
+    label: 'Offline',
+    dot: 'bg-slate-400',
+    text: 'text-slate-600',
+    background: 'bg-slate-100 border-slate-200',
+  },
+
+  DISABLED: {
+    label: 'Disabled',
+    dot: 'bg-red-500',
+    text: 'text-red-700',
+    background: 'bg-red-50 border-red-200',
+  },
+
+  UNKNOWN: {
+    label: 'Unknown',
+    dot: 'bg-slate-400',
+    text: 'text-slate-600',
+    background: 'bg-slate-100 border-slate-200',
+  },
 };
 
 export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster }) => {
@@ -206,6 +261,20 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
       <div className="grid gap-3 p-5 sm:grid-cols-2 lg:grid-cols-4">
         {roster.map((member) => {
           const isSuper = member.role === 'SUPER_TECHNICIAN';
+
+              const presenceStatus =
+        !member.active
+          ? 'DISABLED'
+          : member.presenceStatus ??
+            (member.online === true
+              ? member.activeCallCount > 0
+                ? 'BUSY'
+                : 'ONLINE'
+              : member.online === false
+                ? 'OFFLINE'
+                : 'UNKNOWN');
+
+      const presence = PRESENCE_STYLES[presenceStatus];
           return (
             <div
               key={member.id}
@@ -237,6 +306,34 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
                 </div>
 
                 <p className="mt-2 truncate text-[11px] text-slate-500">{member.email}</p>
+                {/* Employee live presence */}
+
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold ${presence.background} ${presence.text}`}
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full ${presence.dot}`}
+                    />
+
+                    {presence.label}
+
+                  </span>
+
+                  <span className="text-[10px] text-slate-500">
+                    {member.active
+                      ? 'Account enabled'
+                      : 'Account disabled'}
+                  </span>
+
+                </div>
+
+                {presenceStatus === 'OFFLINE' && member.lastSeenAt && (
+                  <p className="mt-1.5 text-[10px] text-slate-500">
+                    Last seen: {new Date(member.lastSeenAt).toLocaleString()}
+                  </p>
+                )}
 
                 <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-[#E8EDF4] bg-white p-2.5 text-[11px]">
                   <div>

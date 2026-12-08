@@ -234,7 +234,6 @@ model Answer {
 
   @@unique([onboardingId, questionId])
 }
-
 // ==================== SUPPORT ====================
 
 model SupportSession {
@@ -269,10 +268,11 @@ model SupportSession {
   updatedAt   DateTime  @updatedAt
 
   @@index([status])
-  @@index([agentId])
-  @@index([superTechnicianId])
-  @@index([customerId])
-  @@index([orderId])
+@@index([agentId])
+@@index([superTechnicianId])
+@@index([customerId])
+@@index([orderId])
+@@index([closedById])
 }
 
 // ==================== MESSAGES ====================
@@ -359,6 +359,11 @@ model Invoice {
   // ==================== EMPLOYEE CONFIGURED TIMER ====================
 
   paymentValidityMinutes Int @default(43200)
+
+  // ==================== INVOICE RENEWAL REQUEST ====================
+
+  renewalRequestedAt DateTime?
+  renewalSlackStatus DeliveryStatus?
 
   // ==================== ADDITIONAL DETAILS ====================
 

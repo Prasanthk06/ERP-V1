@@ -2,6 +2,9 @@
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 import { z } from "zod";
+import {
+    getEmployeePresence
+} from "./presence.service.js";
 
 // ==================== CUSTOMER PROJECTION ====================
 
@@ -416,6 +419,30 @@ export async function getTechnicianRoster(
 
         }
 
+        // ==================== EMPLOYEE PRESENCE ====================
+
+        const presence =
+            getEmployeePresence(member.id);
+
+        const online =
+            member.active && presence.online;
+
+        let presenceStatus = "OFFLINE";
+
+        if (!member.active) {
+
+            presenceStatus = "DISABLED";
+
+        } else if (online && activeCallCount > 0) {
+
+            presenceStatus = "BUSY";
+
+        } else if (online) {
+
+            presenceStatus = "ONLINE";
+
+        }
+
         // ==================== EMPLOYEE AVAILABILITY ====================
 
         let availability = "AVAILABLE";
@@ -435,7 +462,6 @@ export async function getTechnicianRoster(
             availability = "BUSY";
 
         }
-
         // ==================== FINAL EMPLOYEE RESPONSE ====================
 
         return {
@@ -448,6 +474,12 @@ export async function getTechnicianRoster(
             role: member.role,
 
             active: member.active,
+
+            online,
+
+            presenceStatus,
+
+            lassSeenAt: presence.lastSeenAt,
 
             maxConcurrentCalls:
                 member.maxConcurrentCalls,

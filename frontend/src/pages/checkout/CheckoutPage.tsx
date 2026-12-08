@@ -59,7 +59,7 @@ export const CheckoutPage: React.FC = () => {
     refetch: refetchServices,
   } = useQuery({
     queryKey: ['public-services'],
-    queryFn: () => customerService.getServices(),
+    queryFn: () => customerService.getPublicServices(),
   });
 
   const activeService =

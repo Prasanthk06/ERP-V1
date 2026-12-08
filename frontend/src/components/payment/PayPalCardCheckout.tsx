@@ -1,4 +1,3 @@
-
 import React, {
   useEffect,
   useRef,
@@ -11,6 +10,7 @@ import {
   ShieldCheck,
   AlertCircle,
   RefreshCw,
+  LockKeyhole,
 } from 'lucide-react';
 
 import {
@@ -34,6 +34,7 @@ interface BillingAddress {
 
 interface CardSubmitResult {
   state: string;
+
   data?: {
     orderId?: string;
     liabilityShift?: string;
@@ -42,10 +43,18 @@ interface CardSubmitResult {
 }
 
 interface PayPalCardSession {
+
   createCardFieldsComponent(options: {
-    type: 'number' | 'expiry' | 'cvv';
+
+    type: 'number' | 'expiry' | 'cvv' | 'name';
+
     placeholder?: string;
-    style?: Record<string, Record<string, string>>;
+
+    style?: Record<
+      string,
+      Record<string, string>
+    >;
+
   }): HTMLElement;
 
   submit(
@@ -54,36 +63,56 @@ interface PayPalCardSession {
       billingAddress: BillingAddress;
     }
   ): Promise<CardSubmitResult>;
+
 }
 
 interface PayPalSDK {
+
   createInstance(options: {
+
     clientToken: string;
+
     components: string[];
+
     pageType: string;
+
   }): Promise<{
+
     findEligibleMethods(options: {
+
       currencyCode: string;
+
     }): Promise<{
+
       isEligible(method: string): boolean;
+
     }>;
 
     createCardFieldsOneTimePaymentSession():
       PayPalCardSession;
+
   }>;
+
 }
 
 interface Props {
+
   token: string;
+
   amountLabel: string;
+
   currency: string;
+
   billingCountry: BillingCountry;
+
   disabled: boolean;
+
   processing: boolean;
 
   runPayment: (
     action: () => Promise<PayPalCaptureResult>
   ) => Promise<void>;
+
 }
 
 // ==================== SDK LOADER ====================
@@ -108,11 +137,15 @@ function loadPayPalSDK(): Promise<PayPalSDK> {
   const existing = getPayPalSDK();
 
   if (existing?.createInstance) {
+
     return Promise.resolve(existing);
+
   }
 
   if (sdkPromise) {
+
     return sdkPromise;
+
   }
 
   sdkPromise = new Promise((resolve, reject) => {
@@ -120,7 +153,9 @@ function loadPayPalSDK(): Promise<PayPalSDK> {
     const script = document.createElement('script');
 
     script.src = SDK_URL;
+
     script.async = true;
+
     script.referrerPolicy = 'no-referrer';
 
     script.onload = () => {
@@ -130,6 +165,7 @@ function loadPayPalSDK(): Promise<PayPalSDK> {
       if (!sdk?.createInstance) {
 
         script.remove();
+
         sdkPromise = null;
 
         reject(
@@ -147,6 +183,7 @@ function loadPayPalSDK(): Promise<PayPalSDK> {
     script.onerror = () => {
 
       script.remove();
+
       sdkPromise = null;
 
       reject(
@@ -163,37 +200,156 @@ function loadPayPalSDK(): Promise<PayPalSDK> {
 
 }
 
+// ==================== SHARED STYLING ====================
+
+const inputClass = [
+
+  'h-11',
+
+  'min-w-0',
+
+  'w-full',
+
+  'rounded-md',
+
+  'border',
+
+  'border-slate-300',
+
+  'bg-white',
+
+  'px-3',
+
+  'text-base',
+
+  'text-slate-900',
+
+  'outline-none',
+
+  'placeholder:text-slate-400',
+
+  'focus:border-blue-500',
+
+  'focus:ring-2',
+
+  'focus:ring-blue-100',
+
+  'disabled:bg-slate-100',
+
+  'transition-colors'
+
+].join(' ');
+
+// PayPal fields require an explicit height.
+// Do not replace h-11 with min-h.
+
+const fieldClass = [
+
+  'relative',
+
+  'h-11',
+
+  'min-h-0',
+
+  'max-h-11',
+
+  'w-full',
+
+  'min-w-0',
+
+  'overflow-hidden',
+
+  'rounded-md',
+
+  'border',
+
+  'border-slate-300',
+
+  'bg-white',
+
+  'box-border',
+
+  'focus-within:border-blue-500',
+
+  'focus-within:ring-2',
+
+  'focus-within:ring-blue-100',
+
+  '[&>*]:!block',
+
+  '[&>*]:!h-full',
+
+  '[&>*]:!w-full',
+
+  '[&_iframe]:!block',
+
+  '[&_iframe]:!h-full',
+
+  '[&_iframe]:!w-full',
+
+  '[&_iframe]:!border-0'
+
+].join(' ');
+
+const labelClass =
+
+  'mb-1.5 block text-xs font-semibold text-slate-700';
+
 // ==================== COMPONENT ====================
 
 export const PayPalCardCheckout: React.FC<Props> = ({
 
   token,
+
   amountLabel,
+
   currency,
+
   billingCountry,
+
   disabled,
+
   processing,
+
   runPayment,
 
 }) => {
 
-  const numberRef = useRef<HTMLDivElement>(null);
+  // ==================== HOSTED FIELD REFERENCES ====================
 
-  const expiryRef = useRef<HTMLDivElement>(null);
+  const nameRef =
+    useRef<HTMLDivElement>(null);
 
-  const cvvRef = useRef<HTMLDivElement>(null);
+  const numberRef =
+    useRef<HTMLDivElement>(null);
+
+  const expiryRef =
+    useRef<HTMLDivElement>(null);
+
+  const cvvRef =
+    useRef<HTMLDivElement>(null);
 
   const cardSessionRef =
     useRef<PayPalCardSession | null>(null);
 
-  const [ready, setReady] = useState(false);
+  const submissionRef = useRef(false);
 
-  const [loading, setLoading] = useState(true);
+  // ==================== STATE ====================
+
+  const [ready, setReady] =
+    useState(false);
+
+  const [loading, setLoading] =
+    useState(true);
 
   const [error, setError] =
     useState<string | null>(null);
 
-  const [retry, setRetry] = useState(0);
+  const [retry, setRetry] =
+    useState(0);
+
+  const [submitting, setSubmitting] =
+    useState(false);
 
   const [address, setAddress] = useState({
 
@@ -207,18 +363,30 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
   });
 
+  const busy = disabled || submitting;
+
   // ==================== INITIALIZE CARD FIELDS ====================
 
   useEffect(() => {
 
     let cancelled = false;
 
-    const numberContainer = numberRef.current;
-    const expiryContainer = expiryRef.current;
-    const cvvContainer = cvvRef.current;
+    const nameContainer =
+      nameRef.current;
+
+    const numberContainer =
+      numberRef.current;
+
+    const expiryContainer =
+      expiryRef.current;
+
+    const cvvContainer =
+      cvvRef.current;
 
     setLoading(true);
+
     setReady(false);
+
     setError(null);
 
     cardSessionRef.current = null;
@@ -235,8 +403,11 @@ export const PayPalCardCheckout: React.FC<Props> = ({
         if (cancelled) return;
 
         if (
+
           configuration.currency !== currency ||
+
           configuration.billingCountry !== billingCountry
+
         ) {
 
           throw new Error(
@@ -251,11 +422,14 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
         const sdk = await paypal.createInstance({
 
-          clientToken: configuration.clientToken,
+          clientToken:
+            configuration.clientToken,
 
-          components: ['card-fields'],
+          components:
+            ['card-fields'],
 
-          pageType: 'checkout',
+          pageType:
+            'checkout',
 
         });
 
@@ -281,15 +455,31 @@ export const PayPalCardCheckout: React.FC<Props> = ({
         const session =
           sdk.createCardFieldsOneTimePaymentSession();
 
+        // ==================== PAYPAL INPUT STYLES ====================
+
         const style = {
 
           input: {
 
-            fontSize: '15px',
+            fontSize: '16px',
+
+            fontWeight: '400',
+
+            fontFamily: 'Arial, sans-serif',
 
             color: '#0f172a',
 
-            fontFamily: 'Arial, sans-serif',
+            lineHeight: '20px',
+
+            paddingLeft: '12px',
+
+            paddingRight: '12px',
+
+            border: 'none',
+
+            background: 'transparent',
+
+            outline: 'none',
 
           },
 
@@ -299,18 +489,41 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
           },
 
+          ':focus': {
+
+            color: '#0f172a',
+
+          },
+
         };
+
+        // ==================== CARDHOLDER NAME ====================
+
+        const nameField =
+          session.createCardFieldsComponent({
+
+            type: 'name',
+
+            placeholder: 'Name on card',
+
+            style,
+
+          });
+
+        // ==================== CARD NUMBER ====================
 
         const numberField =
           session.createCardFieldsComponent({
 
             type: 'number',
 
-            placeholder: 'Card number',
+            placeholder: '1234 5678 9012 3456',
 
             style,
 
           });
+
+        // ==================== EXPIRATION ====================
 
         const expiryField =
           session.createCardFieldsComponent({
@@ -322,6 +535,8 @@ export const PayPalCardCheckout: React.FC<Props> = ({
             style,
 
           });
+
+        // ==================== SECURITY CODE ====================
 
         const cvvField =
           session.createCardFieldsComponent({
@@ -335,19 +550,68 @@ export const PayPalCardCheckout: React.FC<Props> = ({
           });
 
         if (
+
           cancelled ||
+
+          !nameContainer ||
+
           !numberContainer ||
+
           !expiryContainer ||
+
           !cvvContainer
+
         ) {
+
           return;
+
         }
 
-        numberContainer.replaceChildren(numberField);
+        // Explicit dimensions for each SDK component.
 
-        expiryContainer.replaceChildren(expiryField);
+        const fields = [
 
-        cvvContainer.replaceChildren(cvvField);
+          nameField,
+
+          numberField,
+
+          expiryField,
+
+          cvvField
+
+        ];
+
+        fields.forEach(field => {
+
+          field.style.display = 'block';
+
+          field.style.width = '100%';
+
+          field.style.height = '100%';
+
+          field.style.minHeight = '0';
+
+          field.style.maxHeight = '100%';
+
+        });
+
+        // Mount the PayPal-hosted inputs.
+
+        nameContainer.replaceChildren(
+          nameField
+        );
+
+        numberContainer.replaceChildren(
+          numberField
+        );
+
+        expiryContainer.replaceChildren(
+          expiryField
+        );
+
+        cvvContainer.replaceChildren(
+          cvvField
+        );
 
         cardSessionRef.current = session;
 
@@ -366,7 +630,9 @@ export const PayPalCardCheckout: React.FC<Props> = ({
       } finally {
 
         if (!cancelled) {
+
           setLoading(false);
+
         }
 
       }
@@ -380,6 +646,8 @@ export const PayPalCardCheckout: React.FC<Props> = ({
       cancelled = true;
 
       cardSessionRef.current = null;
+
+      nameContainer?.replaceChildren();
 
       numberContainer?.replaceChildren();
 
@@ -396,9 +664,13 @@ export const PayPalCardCheckout: React.FC<Props> = ({
   function validateAddress(): boolean {
 
     if (
+
       !address.streetAddress.trim() ||
+
       !address.city.trim() ||
+
       !address.state.trim()
+
     ) {
 
       setError(
@@ -413,8 +685,11 @@ export const PayPalCardCheckout: React.FC<Props> = ({
       address.postalCode.trim();
 
     const validPostalCode =
+
       billingCountry === 'US'
+
         ? /^\d{5}(-\d{4})?$/.test(postalCode)
+
         : /^[A-Z]\d[A-Z]\s?\d[A-Z]\d$/i.test(
             postalCode
           );
@@ -422,9 +697,13 @@ export const PayPalCardCheckout: React.FC<Props> = ({
     if (!validPostalCode) {
 
       setError(
+
         billingCountry === 'US'
+
           ? 'Enter a valid US ZIP code.'
+
           : 'Enter a valid Canadian postal code.'
+
       );
 
       return false;
@@ -443,147 +722,240 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
     event.preventDefault();
 
-    const session = cardSessionRef.current;
+    const session =
+      cardSessionRef.current;
 
     if (
-      disabled ||
+
+      busy ||
+
+      submissionRef.current ||
+
       !ready ||
+
       !session
+
     ) {
+
       return;
+
     }
 
     setError(null);
 
     if (!validateAddress()) {
+
       return;
+
     }
 
-    await runPayment(async () => {
+    submissionRef.current = true;
 
-      // Create or recover the server-owned payment order.
+    setSubmitting(true);
 
-      const checkout =
-        await invoiceService.createCardCheckout(token);
+    try {
 
-      // Never submit card details again if the
-      // existing order is already approved or captured.
+      await runPayment(async () => {
 
-      if (checkout.requiresCapture) {
+        // Create or recover the server-owned payment order.
 
-        return invoiceService.captureCardPayment(
-          token
-        );
+        const checkout =
+          await invoiceService.createCardCheckout(
+            token
+          );
 
-      }
+        // Do not resubmit card details when an existing
+        // order has already been approved or captured.
 
-      if (!checkout.paypalOrderId) {
-
-        throw new Error(
-          'PayPal order could not be created.'
-        );
-
-      }
-
-      // Card information is submitted through
-      // PayPal-hosted fields, not our backend.
-
-      const result = await session.submit(
-
-        checkout.paypalOrderId,
-
-        {
-
-          billingAddress: {
-
-            streetAddress:
-              address.streetAddress.trim(),
-
-            city:
-              address.city.trim(),
-
-            state:
-              address.state.trim(),
-
-            postalCode:
-              address.postalCode.trim().toUpperCase(),
-
-            countryCode:
-              billingCountry,
-
-          },
-
-        }
-
-      );
-
-      switch (result.state) {
-
-        case 'succeeded':
-
-          if (
-            result.data?.orderId !==
-            checkout.paypalOrderId
-          ) {
-
-            throw new Error(
-              'Payment order requires verification.'
-            );
-
-          }
-
-          // The backend independently verifies
-          // authentication, amount and capture status.
+        if (checkout.requiresCapture) {
 
           return invoiceService.captureCardPayment(
             token
           );
 
-        case 'canceled':
+        }
+
+        if (!checkout.paypalOrderId) {
 
           throw new Error(
-            'Card authentication was cancelled. The existing payment must be resumed or verified.'
+            'PayPal order could not be created.'
           );
 
-        case 'failed':
+        }
 
-          throw new Error(
-            'Card payment could not be completed. Check your details or verify the existing payment.'
-          );
+        // Card details are submitted directly
+        // through PayPal-hosted fields.
 
-        default:
+        const result = await session.submit(
 
-          throw new Error(
-            'Payment outcome is uncertain. Verify the existing transaction before retrying.'
-          );
+          checkout.paypalOrderId,
 
-      }
+          {
 
-    });
+            billingAddress: {
+
+              streetAddress:
+                address.streetAddress.trim(),
+
+              city:
+                address.city.trim(),
+
+              state:
+                address.state.trim(),
+
+              postalCode:
+                address.postalCode
+                  .trim()
+                  .toUpperCase(),
+
+              countryCode:
+                billingCountry,
+
+            },
+
+          }
+
+        );
+
+        switch (result.state) {
+
+          case 'succeeded':
+
+            if (
+
+              result.data?.orderId !==
+              checkout.paypalOrderId
+
+            ) {
+
+              throw new Error(
+                'Payment order requires verification.'
+              );
+
+            }
+
+            // The backend independently verifies
+            // the PayPal order before capture.
+
+            return invoiceService.captureCardPayment(
+              token
+            );
+
+          case 'canceled':
+
+            throw new Error(
+              'Card authentication was cancelled. The existing payment must be resumed or verified.'
+            );
+
+          case 'failed':
+
+            throw new Error(
+              'Card payment could not be completed. Check your details or verify the existing payment.'
+            );
+
+          default:
+
+            throw new Error(
+              'Payment outcome is uncertain. Verify the existing transaction before retrying.'
+            );
+
+        }
+
+      });
+
+    } catch {
+
+      setError(
+        'Unable to confirm payment. Please verify the existing transaction before retrying.'
+      );
+
+    } finally {
+
+      submissionRef.current = false;
+
+      setSubmitting(false);
+
+    }
 
   }
 
-  const inputClass =
-    'w-full rounded-md border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none focus:border-blue-500 disabled:bg-slate-100';
+  // ==================== VERIFY EXISTING PAYMENT ====================
 
-  const fieldClass =
-    'min-h-[48px] w-full overflow-hidden rounded-md border border-slate-300 bg-white px-3 py-1';
+  async function verifyExistingPayment() {
+
+    if (busy || submissionRef.current) {
+
+      return;
+
+    }
+
+    submissionRef.current = true;
+
+    setSubmitting(true);
+
+    setError(null);
+
+    try {
+
+      await runPayment(() =>
+
+        invoiceService.captureCardPayment(
+          token
+        )
+
+      );
+
+    } catch {
+
+      setError(
+        'Unable to verify the existing payment.'
+      );
+
+    } finally {
+
+      submissionRef.current = false;
+
+      setSubmitting(false);
+
+    }
+
+  }
 
   // ==================== INTERFACE ====================
 
   return (
 
-    <section className="space-y-4 rounded-lg border border-slate-200 bg-white p-4">
+    <section className="min-w-0 space-y-3 rounded-md border border-slate-200 bg-white p-3 sm:p-4">
+
+      {/* HEADER */}
 
       <div className="flex items-center gap-2">
 
-        <CreditCard className="h-5 w-5 text-navy-900" />
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-slate-100">
 
-        <h3 className="text-sm font-bold text-navy-900">
-          Debit / Credit Card
-        </h3>
+          <CreditCard className="h-4 w-4 text-navy-900" />
+
+        </div>
+
+        <div className="min-w-0">
+
+          <h3 className="text-sm font-bold text-navy-900">
+
+            Debit / Credit Card
+
+          </h3>
+
+          <p className="text-[11px] text-slate-500">
+
+            Secure direct card checkout
+
+          </p>
+
+        </div>
 
       </div>
+
+      {/* SECURITY INFORMATION */}
 
       <p className="text-xs leading-relaxed text-slate-500">
 
@@ -591,9 +963,17 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
       </p>
 
+      {/* LOADING */}
+
       {loading && (
 
-        <div className="flex items-center justify-center gap-2 py-5 text-sm text-slate-500">
+        <div
+
+          role="status"
+
+          className="flex items-center justify-center gap-2 rounded-md bg-slate-50 py-5 text-xs text-slate-600"
+
+        >
 
           <Loader2 className="h-4 w-4 animate-spin" />
 
@@ -603,11 +983,16 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
       )}
 
+      {/* ERROR */}
+
       {error && (
 
         <div
+
           role="alert"
-          className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-xs text-red-700"
+
+          className="flex items-start gap-2 rounded-md border border-red-200 bg-red-50 p-3 text-xs leading-relaxed text-red-700"
+
         >
 
           <AlertCircle className="h-4 w-4 shrink-0" />
@@ -618,19 +1003,27 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
       )}
 
+      {/* RETRY INITIALIZATION */}
+
       {!loading && !ready && (
 
         <button
 
           type="button"
 
-          disabled={disabled}
+          disabled={busy}
 
-          onClick={() => setRetry(value => value + 1)}
+          onClick={() =>
 
-          className="w-full rounded-md border border-slate-300 p-2.5 text-xs font-semibold"
+            setRetry(value => value + 1)
+
+          }
+
+          className="flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2.5 text-xs font-semibold text-navy-900 hover:bg-slate-50 disabled:opacity-50"
 
         >
+
+          <RefreshCw className="h-4 w-4" />
 
           Reload Card Checkout
 
@@ -638,21 +1031,75 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
       )}
 
+      {/* PAYMENT FORM */}
+
       <form
+
         onSubmit={handleCardPayment}
-        className={ready ? 'space-y-4' : 'hidden'}
+
+        aria-hidden={!ready}
+
+        className={
+
+          ready
+
+            ? 'min-w-0 space-y-3'
+
+            : 'pointer-events-none invisible absolute h-0 w-full overflow-hidden'
+
+        }
+
       >
 
         <fieldset
-          disabled={disabled}
-          className="min-w-0 space-y-4"
+
+          disabled={busy || !ready}
+
+          className="min-w-0 space-y-3"
+
         >
+
+          {/* CARDHOLDER NAME */}
+
+          <div className="min-w-0">
+
+            <p
+
+              id="paypal-name-label"
+
+              className={labelClass}
+
+            >
+
+              Cardholder name
+
+            </p>
+
+            <div
+
+              ref={nameRef}
+
+              role="group"
+
+              aria-labelledby="paypal-name-label"
+
+              className={fieldClass}
+
+            />
+
+          </div>
 
           {/* CARD NUMBER */}
 
-          <div>
+          <div className="min-w-0">
 
-            <p className="mb-1.5 text-xs font-semibold text-slate-700">
+            <p
+
+              id="paypal-number-label"
+
+              className={labelClass}
+
+            >
 
               Card number
 
@@ -662,21 +1109,31 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
               ref={numberRef}
 
+              role="group"
+
+              aria-labelledby="paypal-number-label"
+
               className={fieldClass}
 
             />
 
           </div>
 
-          {/* EXPIRY AND CVV */}
+          {/* EXPIRATION AND CVV */}
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-3">
 
-            <div>
+            <div className="min-w-0">
 
-              <p className="mb-1.5 text-xs font-semibold text-slate-700">
+              <p
 
-                Expiration date
+                id="paypal-expiry-label"
+
+                className={labelClass}
+
+              >
+
+                Expiry date
 
               </p>
 
@@ -684,15 +1141,25 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
                 ref={expiryRef}
 
+                role="group"
+
+                aria-labelledby="paypal-expiry-label"
+
                 className={fieldClass}
 
               />
 
             </div>
 
-            <div>
+            <div className="min-w-0">
 
-              <p className="mb-1.5 text-xs font-semibold text-slate-700">
+              <p
+
+                id="paypal-cvv-label"
+
+                className={labelClass}
+
+              >
 
                 Security code
 
@@ -701,6 +1168,10 @@ export const PayPalCardCheckout: React.FC<Props> = ({
               <div
 
                 ref={cvvRef}
+
+                role="group"
+
+                aria-labelledby="paypal-cvv-label"
 
                 className={fieldClass}
 
@@ -712,7 +1183,7 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
           {/* BILLING ADDRESS */}
 
-          <div className="space-y-3 border-t border-slate-200 pt-4">
+          <div className="space-y-3 border-t border-slate-200 pt-3">
 
             <h4 className="text-xs font-bold text-navy-900">
 
@@ -720,159 +1191,277 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
             </h4>
 
-            <input
+            {/* STREET */}
 
-              className={inputClass}
+            <div className="min-w-0">
 
-              aria-label="Street address"
+              <label
 
-              placeholder="Street address"
+                htmlFor="billing-street"
 
-              autoComplete="billing address-line1"
+                className={labelClass}
 
-              value={address.streetAddress}
+              >
 
-              required
+                Street address
 
-              onChange={event =>
-
-                setAddress(previous => ({
-
-                  ...previous,
-
-                  streetAddress: event.target.value,
-
-                }))
-
-              }
-
-            />
-
-            <input
-
-              className={inputClass}
-
-              aria-label="City"
-
-              placeholder="City"
-
-              autoComplete="billing address-level2"
-
-              value={address.city}
-
-              required
-
-              onChange={event =>
-
-                setAddress(previous => ({
-
-                  ...previous,
-
-                  city: event.target.value,
-
-                }))
-
-              }
-
-            />
-
-            <div className="grid grid-cols-2 gap-3">
+              </label>
 
               <input
 
+                id="billing-street"
+
                 className={inputClass}
 
-                aria-label="State or province"
+                placeholder="Street address"
 
-                placeholder={
-                  billingCountry === 'US'
+                autoComplete="billing address-line1"
+
+                value={address.streetAddress}
+
+                maxLength={200}
+
+                required
+
+                onChange={event =>
+
+                  setAddress(previous => ({
+
+                    ...previous,
+
+                    streetAddress:
+                      event.target.value,
+
+                  }))
+
+                }
+
+              />
+
+            </div>
+
+            {/* CITY */}
+
+            <div className="min-w-0">
+
+              <label
+
+                htmlFor="billing-city"
+
+                className={labelClass}
+
+              >
+
+                City
+
+              </label>
+
+              <input
+
+                id="billing-city"
+
+                className={inputClass}
+
+                placeholder="City"
+
+                autoComplete="billing address-level2"
+
+                value={address.city}
+
+                maxLength={100}
+
+                required
+
+                onChange={event =>
+
+                  setAddress(previous => ({
+
+                    ...previous,
+
+                    city:
+                      event.target.value,
+
+                  }))
+
+                }
+
+              />
+
+            </div>
+
+            {/* STATE AND POSTAL CODE */}
+
+            <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-3">
+
+              <div className="min-w-0">
+
+                <label
+
+                  htmlFor="billing-state"
+
+                  className={labelClass}
+
+                >
+
+                  {billingCountry === 'US'
+
                     ? 'State'
-                    : 'Province'
-                }
 
-                autoComplete="billing address-level1"
+                    : 'Province'}
 
-                value={address.state}
+                </label>
 
-                required
+                <input
 
-                onChange={event =>
+                  id="billing-state"
 
-                  setAddress(previous => ({
+                  className={inputClass}
 
-                    ...previous,
+                  placeholder={
 
-                    state: event.target.value,
+                    billingCountry === 'US'
 
-                  }))
+                      ? 'State'
 
-                }
+                      : 'Province'
 
-              />
+                  }
 
-              <input
+                  autoComplete="billing address-level1"
 
-                className={inputClass}
+                  value={address.state}
 
-                aria-label="ZIP or postal code"
+                  maxLength={100}
 
-                placeholder={
-                  billingCountry === 'US'
+                  required
+
+                  onChange={event =>
+
+                    setAddress(previous => ({
+
+                      ...previous,
+
+                      state:
+                        event.target.value,
+
+                    }))
+
+                  }
+
+                />
+
+              </div>
+
+              <div className="min-w-0">
+
+                <label
+
+                  htmlFor="billing-postal"
+
+                  className={labelClass}
+
+                >
+
+                  {billingCountry === 'US'
+
                     ? 'ZIP code'
-                    : 'Postal code'
-                }
 
-                autoComplete="billing postal-code"
+                    : 'Postal code'}
 
-                value={address.postalCode}
+                </label>
 
-                required
+                <input
 
-                onChange={event =>
+                  id="billing-postal"
 
-                  setAddress(previous => ({
+                  className={inputClass}
 
-                    ...previous,
+                  placeholder={
 
-                    postalCode: event.target.value,
+                    billingCountry === 'US'
 
-                  }))
+                      ? 'ZIP code'
 
-                }
+                      : 'Postal code'
 
-              />
+                  }
+
+                  autoComplete="billing postal-code"
+
+                  value={address.postalCode}
+
+                  maxLength={10}
+
+                  required
+
+                  onChange={event =>
+
+                    setAddress(previous => ({
+
+                      ...previous,
+
+                      postalCode:
+                        event.target.value,
+
+                    }))
+
+                  }
+
+                />
+
+              </div>
 
             </div>
 
-            <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-700">
+            {/* BILLING COUNTRY */}
 
-              {billingCountry === 'US'
-                ? 'United States'
-                : 'Canada'}
+            <div>
+
+              <p className={labelClass}>
+
+                Country
+
+              </p>
+
+              <div className="flex h-11 items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 text-sm text-slate-700">
+
+                <span>
+
+                  {billingCountry === 'US'
+
+                    ? 'United States'
+
+                    : 'Canada'}
+
+                </span>
+
+                <LockKeyhole className="h-3.5 w-3.5 text-slate-400" />
+
+              </div>
+
+              <p className="mt-1.5 text-[10px] leading-relaxed text-slate-500">
+
+                Billing country is determined by your invoice.
+
+              </p>
 
             </div>
-
-            <p className="text-[11px] text-slate-500">
-
-              Billing country is determined by your invoice.
-
-            </p>
 
           </div>
 
-          {/* PAY BUTTON */}
+          {/* PAYMENT BUTTON */}
 
           <button
 
             type="submit"
 
-            disabled={!ready || disabled}
+            disabled={!ready || busy}
 
-            className="flex w-full items-center justify-center gap-2 rounded-md bg-[#0B1B35] p-3.5 text-sm font-bold text-white transition-colors hover:bg-[#1D4ED8] disabled:opacity-50"
+            className="flex min-h-11 w-full items-center justify-center gap-2 rounded-md bg-[#0B1B35] px-3 py-3 text-sm font-bold text-white transition-colors hover:bg-[#1D4ED8] disabled:cursor-not-allowed disabled:opacity-50"
 
           >
 
-            {disabled ? (
+            {busy ? (
 
               <Loader2 className="h-4 w-4 animate-spin" />
 
@@ -882,8 +1471,10 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
             )}
 
-            {disabled
+            {busy
+
               ? 'Processing...'
+
               : `Pay ${amountLabel}`}
 
           </button>
@@ -892,7 +1483,7 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
       </form>
 
-      {/* RECOVER AN EXISTING CARD PAYMENT */}
+      {/* VERIFY EXISTING PAYMENT */}
 
       {processing && (
 
@@ -900,25 +1491,31 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
           type="button"
 
-          disabled={disabled}
+          disabled={busy}
 
           onClick={() => {
 
-            void runPayment(() =>
-
-              invoiceService.captureCardPayment(
-                token
-              )
-
-            );
+            void verifyExistingPayment();
 
           }}
 
-          className="flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 p-3 text-xs font-semibold text-navy-900 disabled:opacity-50"
+          className="flex w-full items-center justify-center gap-2 rounded-md border border-slate-300 px-3 py-2.5 text-xs font-semibold text-navy-900 hover:bg-slate-50 disabled:opacity-50"
 
         >
 
-          <RefreshCw className="h-4 w-4" />
+          <RefreshCw
+
+            className={
+
+              busy
+
+                ? 'h-4 w-4 animate-spin'
+
+                : 'h-4 w-4'
+
+            }
+
+          />
 
           Verify Existing Card Payment
 
@@ -926,13 +1523,25 @@ export const PayPalCardCheckout: React.FC<Props> = ({
 
       )}
 
-      <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500">
+      {/* SECURITY FOOTER */}
 
-        <ShieldCheck className="h-3.5 w-3.5" />
+      <div className="border-t border-slate-100 pt-3">
 
-        Securely processed by PayPal · Sandbox
+        <p className="flex items-center justify-center gap-1.5 text-center text-[11px] text-slate-500">
 
-      </p>
+          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+
+          Securely processed by PayPal · Sandbox
+
+        </p>
+
+        <p className="mt-1 text-center text-[10px] leading-relaxed text-slate-400">
+
+          Your card details are handled securely by PayPal.
+
+        </p>
+
+      </div>
 
     </section>
 

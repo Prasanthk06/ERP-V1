@@ -1,6 +1,7 @@
 import { env } from '@/config/env';
 import { MOCK_DASHBOARD_METRICS } from '@/mocks/crm.mock';
 import { readMockDb, writeMockDb } from '@/mocks/db.mock';
+import { invoiceService } from '@/services/invoice.service';
 import { customerService } from '@/services/customer.service';
 import type { ApiResponse, ListQueryParams, PaginationMeta } from '@/types/api.types';
 import type {
@@ -51,6 +52,12 @@ interface BackendInvoiceRecord {
   taxAmount: string | number;
   discount?: string | number;
   totalAmount: string | number;
+  source?: string;
+  supportSessionId?: string | null;
+  customerId?: string | null;
+  customer?: BackendAgentSession['customer'] | null;
+  supportSession?: BackendAgentSession | null;
+  items?: Array<{ description: string }>;
   paymentUrl?: string | null;
   paidAt?: string | null;
   createdAt: string;
@@ -83,6 +90,7 @@ function mapInvoiceStatusToPaymentStatus(status: string): PaymentStatus {
       return 'payment_processing';
     case 'SENT':
       return 'payment_pending';
+    case 'REFUNDED':
     case 'CANCELLED':
       return 'payment_cancelled';
     default:
@@ -130,26 +138,52 @@ async function fetchAgentWorkspaceSnapshot(): Promise<{
       : [],
   };
 
-} 
+}
 
-async function fetchSessionsWithInvoices(sessions: BackendAgentSession[]) {
-  const results = await Promise.allSettled(
-    sessions.map(async (session) => {
-      const { data } = await apiClient.get<
-        ApiResponse<BackendAgentSession & { invoices?: BackendInvoiceRecord[] }>
-      >(`/agent/sessions/${session.id}`);
-      return data.data;
-    })
-  );
-  return results
-    .filter(
-      (
-        r
-      ): r is PromiseFulfilledResult<
-        BackendAgentSession & { invoices?: BackendInvoiceRecord[] }
-      > => r.status === 'fulfilled'
-    )
-    .map((r) => r.value);
+function isAdministrator() {
+  const user = useAppStore.getState().adminUser;
+  return user?.backendRole === 'ADMIN' || user?.role === 'super_admin';
+}
+
+function uniqueInvoices<T extends { id: string }>(invoices: T[]): T[] {
+  return [...new Map(invoices.map(invoice => [invoice.id, invoice])).values()];
+}
+
+async function fetchInvoiceRecords(): Promise<BackendInvoiceRecord[]> {
+  if (isAdministrator()) {
+    const { data } = await apiClient.get<ApiResponse<{ invoices: BackendInvoiceRecord[] }>>('/admin/orders');
+    return uniqueInvoices(data.data.invoices ?? []);
+  }
+  // The agent endpoint scopes customers and invoices to the authenticated employee.
+  const { data } = await apiClient.get<ApiResponse<Array<{
+    id: string;
+    invoices?: Array<{ id: string }>;
+    supportSessions?: Array<{ invoices?: Array<{ id: string }> }>;
+  }>>>('/agent/customers');
+  const refs = uniqueInvoices(data.data.flatMap(customer => [
+    ...(customer.invoices ?? []),
+    ...(customer.supportSessions ?? []).flatMap(session => session.invoices ?? []),
+  ]));
+  const invoices = await Promise.all(refs.map(async ({ id }) => {
+    const invoice = await invoiceService.getById(id);
+    return invoice as unknown as BackendInvoiceRecord;
+  }));
+  return uniqueInvoices(invoices);
+}
+
+function invoiceCustomer(invoice: BackendInvoiceRecord) {
+  return invoice.customer ?? invoice.supportSession?.customer;
+}
+
+function invoiceServiceName(invoice: BackendInvoiceRecord) {
+  return invoice.items?.map(item => item.description).filter(Boolean).join(', ') ||
+    (invoice.source === 'DIRECT_CALL' || !invoice.supportSessionId && !invoice.supportSession
+      ? 'Direct billing' : `${invoice.supportSession?.category || 'Technical'} Support`);
+}
+
+function invoiceProvider(invoice: BackendInvoiceRecord): OrderRecord['paymentProvider'] {
+  // Invoice publication alone does not establish that PayPal has been used.
+  return invoice.status === 'PAID' ? 'paypal' : 'unconfirmed';
 }
 
 function paginateAndFilter<T>(
@@ -210,10 +244,9 @@ export const adminService = {
     }
 
     const { queue, sessions } = await fetchAgentWorkspaceSnapshot();
-    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 20));
-    const allInvoices = detailed.flatMap((s) => s.invoices ?? []);
+    const allInvoices = await fetchInvoiceRecords();
     const paidInvoices = allInvoices.filter((inv) => inv.status === 'PAID');
-    const totalRevenue = paidInvoices.reduce((sum, inv) => sum + Number(inv.totalAmount), 0);
+    const totalRevenue = paidInvoices.filter(inv => inv.currency === 'USD').reduce((sum, inv) => sum + Number(inv.totalAmount), 0);
 
     const customers = (await this.getCustomers({ page: 1, pageSize: 5 })).items;
     const payments = (await this.getPayments({ page: 1, pageSize: 5 })).items;
@@ -222,9 +255,7 @@ export const adminService = {
     return {
       isMockData: false,
       kpis: {
-        totalCustomers: new Set(
-          [...queue, ...sessions].map((s) => s.customer.customerNumber)
-        ).size,
+        totalCustomers: (await this.getCustomers({ page: 1, pageSize: 1 })).meta.totalItems,
         totalOrders: allInvoices.length,
         totalRevenue,
         currency: 'USD',
@@ -283,15 +314,19 @@ export const adminService = {
         company: string | null;
         customerNumber: number | null;
         createdAt: string;
-        supportSessions: Array<{ status: string; category: string | null; invoices: BackendInvoiceRecord[] }>;
+        supportSessions: Array<{ status: string; category: string | null; invoices?: BackendInvoiceRecord[] }>;
+        invoices?: BackendInvoiceRecord[];
       }>>>(`/${portal}/customers`);
 
     const records: CustomerRecord[] = data.data.map((customer) => {
-      const invoices = customer.supportSessions.flatMap((session) => session.invoices)
-        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+      const invoices = uniqueInvoices([
+        ...(customer.invoices ?? []),
+        ...(customer.supportSessions ?? []).flatMap(session => session.invoices ?? []),
+      ]).sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
       const latest = invoices[0];
       const label = customer.customerNumber ? `Customer #${customer.customerNumber}` : 'Customer';
-      const hasHandledCase = customer.supportSessions.some((session) => ['ACTIVE', 'CLOSED'].includes(session.status));
+      const supportCases = customer.supportSessions ?? [];
+      const hasHandledCase = supportCases.some((session) => ['ACTIVE', 'CLOSED'].includes(session.status));
       return {
         id: customer.id,
         fullName: customer.name || label,
@@ -303,9 +338,9 @@ export const adminService = {
         totalSpent: invoices.filter((invoice) => invoice.status === 'PAID' && invoice.currency === latest?.currency)
           .reduce((total, invoice) => total + Number(invoice.totalAmount), 0),
         currency: latest?.currency || 'USD',
-        onboardingStatus: hasHandledCase ? 'completed' : customer.supportSessions.length ? 'in_progress' : 'not_started',
+        onboardingStatus: hasHandledCase ? 'completed' : supportCases.length ? 'in_progress' : 'not_started',
         latestPaymentStatus: latest ? mapInvoiceStatusToPaymentStatus(latest.status) : 'order_creation',
-        purchasedServiceIds: [...new Set(customer.supportSessions.flatMap((session) => session.category ? [session.category] : []))],
+        purchasedServiceIds: [...new Set(supportCases.flatMap((session) => session.category ? [session.category] : []))],
       };
     });
 
@@ -331,32 +366,31 @@ export const adminService = {
       );
     }
 
-    const { sessions } = await fetchAgentWorkspaceSnapshot();
-    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 30));
-
-    const orders: OrderRecord[] = detailed.flatMap((s) =>
-      (s.invoices ?? []).map((inv) => ({
+    const invoices = await fetchInvoiceRecords();
+    const orders: OrderRecord[] = invoices.map(inv => {
+      const customer = invoiceCustomer(inv);
+      return {
         id: inv.id,
         orderNumber: inv.invoiceNumber,
-        customerId: s.customer.id ?? `cust-${s.customer.customerNumber}`,
-        customerName: s.customer.name || `Customer #${s.customer.customerNumber}`,
-        customerEmail: s.customer.email || '—',
-        companyName: `Customer #${s.customer.customerNumber}`,
-        serviceId: s.category,
-        serviceName: `${s.category} Technical Support`,
+        customerId: customer?.id ?? inv.customerId ?? '',
+        customerName: customer?.name || 'Customer',
+        customerEmail: customer?.email || '—',
+        companyName: customer?.name || 'Customer',
+        serviceId: inv.supportSession?.category ?? 'DIRECT_CALL',
+        serviceName: invoiceServiceName(inv),
         subtotal: Number(inv.subtotal),
         taxAmount: Number(inv.taxAmount),
         discount: Number(inv.discount ?? 0),
         finalPayableAmount: Number(inv.totalAmount),
         currency: inv.currency,
-        paymentProvider: inv.paymentUrl ? 'paypal' : 'unconfirmed',
+        paymentProvider: invoiceProvider(inv),
         paymentStatus: mapInvoiceStatusToPaymentStatus(inv.status),
-        onboardingStatus: 'completed',
-        onboardingSessionId: s.id,
+        onboardingStatus: inv.source === 'DIRECT_CALL' ? 'not_started' : 'completed',
+        onboardingSessionId: inv.supportSessionId ?? inv.supportSession?.id,
         createdAt: inv.createdAt,
         updatedAt: inv.createdAt,
-      }))
-    );
+      };
+    });
 
     return paginateAndFilter(
       orders,
@@ -384,27 +418,26 @@ export const adminService = {
       );
     }
 
-    const { sessions } = await fetchAgentWorkspaceSnapshot();
-    const detailed = await fetchSessionsWithInvoices(sessions.slice(0, 30));
-
-    const payments: PaymentTransaction[] = detailed.flatMap((s) =>
-      (s.invoices ?? []).map((inv) => ({
+    const invoices = await fetchInvoiceRecords();
+    const payments: PaymentTransaction[] = invoices.map(inv => {
+      const customer = invoiceCustomer(inv);
+      return {
         id: inv.id,
         transactionId: inv.invoiceNumber,
         orderId: inv.id,
         orderNumber: inv.invoiceNumber,
-        customerId: s.customer.id ?? `cust-${s.customer.customerNumber}`,
-        customerName: s.customer.name || `Customer #${s.customer.customerNumber}`,
-        customerEmail: s.customer.email || '—',
-        serviceName: `${s.category} Technical Support`,
+        customerId: customer?.id ?? inv.customerId ?? '',
+        customerName: customer?.name || 'Customer',
+        customerEmail: customer?.email || '—',
+        serviceName: invoiceServiceName(inv),
         amount: Number(inv.totalAmount),
         currency: inv.currency,
-        provider: inv.paymentUrl ? 'paypal' : 'unconfirmed',
+        provider: invoiceProvider(inv),
         status: mapInvoiceStatusToPaymentStatus(inv.status),
-        paidAt: inv.paidAt || inv.createdAt,
+        paidAt: inv.paidAt ?? '',
         refundSupportedByBackend: false,
-      }))
-    );
+      };
+    });
 
     return paginateAndFilter(
       payments,
@@ -649,3 +682,4 @@ export const adminService = {
     saveReadNotifIds(queue.map((q) => q.id));
   },
 };
+

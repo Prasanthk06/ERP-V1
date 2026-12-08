@@ -18,6 +18,7 @@ import {
   CreditCard,
   Printer,
   Loader2,
+  Mail,
   RefreshCw,
   Receipt,
   ShieldCheck,
@@ -172,6 +173,129 @@ function getSafePayPalUrl(value: string | null) {
   }
 }
 
+
+// ==================== EXPIRED INVOICE ====================
+
+type RenewalState = 'checking' | 'ready' | 'sending' | 'requested' | 'unavailable' | 'failed';
+
+function ExpiredInvoicePage({
+  token,
+  paymentBusy,
+}: {
+  token: string;
+  paymentBusy: boolean;
+}) {
+  const [state, setState] = useState<RenewalState>('checking');
+  const [retry, setRetry] = useState(0);
+  const requestInFlight = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (paymentBusy) return;
+
+    setState('checking');
+
+    void invoiceService.getRenewalStatus(token)
+      .then(result => {
+        if (cancelled) return;
+        setState(result.status !== 'EXPIRED'
+          ? 'unavailable'
+          : result.requested ? 'requested' : 'ready');
+      })
+      .catch(() => {
+        if (!cancelled) setState('failed');
+      });
+
+    return () => { cancelled = true; };
+  }, [token, retry, paymentBusy]);
+
+  async function requestNewInvoice() {
+    if (paymentBusy || state !== 'ready' || requestInFlight.current) return;
+    requestInFlight.current = true;
+    setState('sending');
+
+    try {
+      // A successful response means the server accepted the renewal request,
+      // not that a replacement invoice has already been emailed.
+      await invoiceService.requestRenewal(token);
+      setState('requested');
+    } catch {
+      setState('failed');
+    } finally {
+      requestInFlight.current = false;
+    }
+  }
+
+  const unavailable = state === 'unavailable';
+  const requested = state === 'requested';
+
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-[#D5D9E0]/65 px-4 py-10 sm:px-6">
+      <section className="w-full max-w-lg rounded-md border border-slate-300 bg-white p-7 text-center shadow-card sm:p-10">
+        <div className="flex justify-center border-b border-slate-200 pb-6">
+          <BrandLogo />
+        </div>
+
+        <div className="mx-auto mt-7 flex h-16 w-16 items-center justify-center rounded-full border border-amber-200 bg-amber-50 text-amber-700">
+          {requested ? <CheckCircle2 className="h-8 w-8" aria-hidden="true" /> : <Clock className="h-8 w-8" aria-hidden="true" />}
+        </div>
+
+        <h1 className="mt-5 font-display text-2xl font-bold text-navy-900">
+          {unavailable ? 'Invoice link unavailable' : 'Your payment link has expired'}
+        </h1>
+
+        <p className="mt-3 text-sm leading-relaxed text-slate-600">
+          {unavailable
+            ? 'This link cannot be renewed online. Please reload to check its status or contact support.'
+            : 'The payment deadline for this invoice has passed. If you need a new invoice link, send a request to our support team below.'}
+        </p>
+
+        <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          If you have already attempted payment, our team will check its status before issuing another link.
+        </p>
+
+        <div className="mt-6" aria-live="polite">
+          {paymentBusy || state === 'checking' ? (
+            <p role="status" className="flex items-center justify-center gap-2 text-sm text-slate-600">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Checking invoice status...
+            </p>
+          ) : requested ? (
+            <div role="status" className="rounded-sm border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">
+              <p className="font-semibold">Invoice request received</p>
+              <p className="mt-1">Our team will review your request and send a replacement link to your registered email if appropriate.</p>
+            </div>
+          ) : state === 'failed' ? (
+            <div role="alert" className="space-y-3">
+              <p className="text-sm text-red-700">We could not confirm your request. Please check the status again.</p>
+              <button type="button" onClick={() => setRetry(value => value + 1)}
+                className="w-full rounded-sm border border-slate-300 px-4 py-3 text-sm font-semibold text-navy-900">
+                Check request status
+              </button>
+            </div>
+          ) : unavailable ? (
+            <button type="button" onClick={() => window.location.reload()}
+              className="w-full rounded-sm border border-slate-300 px-4 py-3 text-sm font-semibold text-navy-900">
+              Reload invoice
+            </button>
+          ) : (
+            <button type="button" onClick={requestNewInvoice} disabled={state === 'sending'}
+              className="flex w-full items-center justify-center gap-2 rounded-sm bg-navy-900 px-4 py-3 text-sm font-semibold text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60">
+              {state === 'sending' ? <Loader2 className="h-4 w-4 animate-spin" /> : <Mail className="h-4 w-4" />}
+              {state === 'sending' ? 'Sending request...' : 'Request New Invoice'}
+            </button>
+          )}
+        </div>
+
+        <footer className="mt-7 flex items-center justify-center gap-2 border-t border-slate-200 pt-5 text-xs text-slate-500">
+          <ShieldCheck className="h-4 w-4 text-corporate-blue" aria-hidden="true" />
+          Secure billing · Customer assistance
+        </footer>
+      </section>
+    </main>
+  );
+}
+
 // ==================== COMPONENT ====================
 
 export const InvoicePage: React.FC = () => {
@@ -181,6 +305,7 @@ export const InvoicePage: React.FC = () => {
     useState<PublicInvoice | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [expiredToken, setExpiredToken] = useState<string | null>(null);
 
   // Use server time as the starting point, then a monotonic clock.
   // Reloading the page cannot restart the original validity duration.
@@ -253,6 +378,7 @@ export const InvoicePage: React.FC = () => {
     let cancelled = false;
 
     setLoading(true);
+    setExpiredToken(null);
     setInvoice(null);
     deadlineRef.current = null;
     setRemainingSeconds(null);
@@ -390,6 +516,20 @@ export const InvoicePage: React.FC = () => {
           setPaymentState('pending');
         }
       } catch {
+        // The public invoice endpoint may reject expired tokens.
+        // Confirm expiry through a minimal, non-payment status endpoint.
+        if (token && !cancelled) {
+          try {
+            const renewal = await invoiceService.getRenewalStatus(token);
+            if (cancelled) return;
+            if (renewal.status === 'EXPIRED') {
+              setExpiredToken(token);
+              return;
+            }
+          } catch {
+            // Invalid tokens and network errors must not imply renewal eligibility.
+          }
+        }
         if (!cancelled) {
           setError(
             'This invoice is unavailable, invalid or expired. Contact support if you need a new link.'
@@ -706,6 +846,13 @@ export const InvoicePage: React.FC = () => {
 
       </div>
     );
+  }
+
+  // ==================== EXPIRED LINK ====================
+
+  if (token && (expiredToken === token ||
+    (invoice && ['SENT', 'PROCESSING'].includes(invoice.status) && remainingSeconds === 0))) {
+    return <ExpiredInvoicePage key={token} token={token} paymentBusy={paymentBusy} />;
   }
 
   // ==================== ERROR ====================

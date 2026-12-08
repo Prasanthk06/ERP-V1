@@ -25,7 +25,7 @@ export const CarouselNavigation: React.FC<CarouselNavigationProps> = ({
   const formattedTotal = String(total).padStart(2, '0');
 
   return (
-    <div className="mt-8 flex flex-col items-center justify-between gap-4 sm:flex-row sm:px-4">
+    <div className="mt-4 flex min-h-11 flex-col items-center justify-between gap-3 pb-1 sm:flex-row sm:px-4">
       <div className="flex items-center gap-3">
         <button
           type="button"

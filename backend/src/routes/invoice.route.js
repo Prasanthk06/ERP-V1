@@ -1,4 +1,3 @@
-
 import express from "express";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
@@ -11,7 +10,14 @@ import {
     getInvoiceById,
     getCustomerInvoices,
     publishInvoice,
-    getPublicInvoice
+    getPublicInvoice,
+
+    // Invoice renewal
+    getRenewalStatus,
+    requestRenewal,
+    reissueInvoice,
+    createReplacementDraft
+
 } from "../controllers/invoice.controller.js";
 
 import {
@@ -56,15 +62,20 @@ function validateInvoiceToken(req, res, next) {
     const { token } = req.params;
 
     if (
+
         typeof token !== "string" ||
+
         !/^[a-f0-9]{64}$/.test(token)
+
     ) {
 
         return next(
+
             new ApiError(
                 404,
                 "Invoice not found"
             )
+
         );
 
     }
@@ -86,10 +97,12 @@ function validateUuid(parameter) {
         if (!result.success) {
 
             return next(
+
                 new ApiError(
                     400,
                     `Invalid ${parameter}`
                 )
+
             );
 
         }
@@ -165,6 +178,52 @@ const invoiceCreationLimiter = rateLimit({
 
 });
 
+// ==================== RENEWAL REQUEST LIMITER ====================
+
+const renewalRequestLimiter = rateLimit({
+
+    windowMs: 15 * 60 * 1000,
+
+    limit: 5,
+
+    standardHeaders: true,
+
+    legacyHeaders: false,
+
+    message: {
+
+        success: false,
+
+        message:
+            "Too many invoice renewal requests. Please retry later."
+
+    }
+
+});
+
+// ==================== STAFF REISSUE LIMITER ====================
+
+const reissueInvoiceLimiter = rateLimit({
+
+    windowMs: 60 * 1000,
+
+    limit: 10,
+
+    standardHeaders: true,
+
+    legacyHeaders: false,
+
+    message: {
+
+        success: false,
+
+        message:
+            "Too many replacement invoice requests"
+
+    }
+
+});
+
 // ==================== PUBLIC INVOICE ====================
 
 router.get(
@@ -176,6 +235,36 @@ router.get(
     validateInvoiceToken,
 
     getPublicInvoice
+
+);
+
+// ==================== CHECK EXPIRED INVOICE ====================
+
+router.get(
+
+    "/public/:token/renewal-status",
+
+    publicInvoiceLimiter,
+
+    validateInvoiceToken,
+
+    getRenewalStatus
+
+);
+
+// ==================== REQUEST NEW INVOICE ====================
+
+router.post(
+
+    "/public/:token/request-renewal",
+
+    renewalRequestLimiter,
+
+    validateInvoiceToken,
+
+    validate(z.object({}).strict()),
+
+    requestRenewal
 
 );
 
@@ -250,9 +339,13 @@ router.use(
     authenticate,
 
     authorize(
+
         "ADMIN",
+
         "AGENT",
+
         "SUPER_TECHNICIAN"
+
     )
 
 );
@@ -328,6 +421,54 @@ router.post(
     validate(publishInvoiceSchema),
 
     publishInvoice
+
+);
+
+// ==================== REISSUE EXPIRED INVOICE ====================
+
+router.post(
+
+    "/:id/reissue",
+
+    reissueInvoiceLimiter,
+
+    validateUuid("id"),
+
+    (req, res, next) => {
+
+        req.body ??= {};
+
+        return next();
+
+    },
+
+    validate(publishInvoiceSchema),
+
+    reissueInvoice
+
+);
+
+// ==================== CREATE REPLACEMENT DRAFT ====================
+
+router.post(
+
+    "/:id/replacement-draft",
+
+    reissueInvoiceLimiter,
+
+    validateUuid("id"),
+
+    (req, res, next) => {
+
+        req.body ??= {};
+
+        return next();
+
+    },
+
+    validate(z.object({}).strict()),
+
+    createReplacementDraft
 
 );
 

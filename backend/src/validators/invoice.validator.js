@@ -1,149 +1,240 @@
-
 import { z } from "zod";
+
+// ==================== CONSTANTS ====================
+
+const MAX_PAYMENT_VALIDITY_MINUTES = 43200;
+
+const moneyRegex = /^\d{1,10}(\.\d{1,2})?$/;
 
 // ==================== MONEY VALIDATION ====================
 
-const moneySchema = z.string().regex(
+const moneySchema = z.string()
 
-    /^\d{1,10}(\.\d{1,2})?$/,
+    .trim()
 
-    "Invalid monetary amount"
+    .regex(
 
-);
+        moneyRegex,
 
-// ==================== INVOICE ITEMS ====================
+        "Enter a valid monetary amount with up to two decimal places"
+
+    );
+
+// ==================== INVOICE ITEM ====================
 
 const invoiceItemSchema = z.object({
 
     description: z.string()
+
         .trim()
-        .min(3)
+
+        .min(3, "Service description is required")
+
         .max(500),
 
     quantity: z.number()
+
         .int()
+
         .min(1)
+
         .max(1000),
 
-    unitPrice: moneySchema.refine(
+    unitPrice: moneySchema
 
-        value => Number(value) > 0,
+}).strict();
 
-        "Unit price must be positive"
+// ==================== BILLING COUNTRY ====================
+
+const billingCountrySchema = z.enum([
+
+    "US",
+
+    "CA"
+
+]);
+
+// ==================== CURRENCY ====================
+
+const currencySchema = z.enum([
+
+    "USD",
+
+    "CAD"
+
+]);
+
+// ==================== SERVICE DURATION ====================
+
+const serviceDurationUnitSchema = z.enum([
+
+    "MINUTES",
+
+    "HOURS",
+
+    "DAYS",
+
+    "MONTHS"
+
+]);
+
+// ==================== PAYMENT VALIDITY ====================
+
+const paymentValiditySchema = z.number()
+
+    .int()
+
+    .min(
+
+        1,
+
+        "Payment validity must be at least one minute"
 
     )
 
-}).strict();
+    .max(
+
+        MAX_PAYMENT_VALIDITY_MINUTES,
+
+        "Payment validity cannot exceed 30 days"
+
+    );
 
 // ==================== COMMON INVOICE FIELDS ====================
 
 const commonInvoiceFields = {
 
-    billingCountry:
-        z.enum(["US", "CA"]),
+    billingCountry: billingCountrySchema,
 
-    currency:
-        z.enum(["USD", "CAD"]),
+    currency: currencySchema,
 
     items: z.array(invoiceItemSchema)
-        .min(1)
-        .max(50),
 
-    taxAmount:
-        moneySchema.default("0"),
+        .min(1, "At least one invoice item is required")
 
-    discount:
-        moneySchema.default("0"),
+        .max(100),
+
+    taxAmount: moneySchema.default("0"),
+
+    discount: moneySchema.default("0"),
 
     technicalIssue: z.string()
+
         .trim()
+
         .min(3)
+
         .max(5000)
+
         .optional(),
 
     resolutionSummary: z.string()
+
         .trim()
+
         .min(5)
+
         .max(10000)
+
         .optional(),
 
     durationValue: z.number()
+
         .int()
+
         .min(1)
+
         .max(10000)
+
         .optional(),
 
-    durationUnit: z.enum([
-
-        "MINUTES",
-
-        "HOURS",
-
-        "DAYS",
-
-        "MONTHS"
-
-    ]).optional(),
+    durationUnit: serviceDurationUnitSchema.optional(),
 
     notes: z.string()
+
         .trim()
+
         .max(5000)
+
         .optional(),
 
-    paymentValidityMinutes: z.number()
-        .int()
-        .min(1)
-        .max(43200)
-        .default(43200)
+    // Drafts can retain an optional validity value.
+    // Publication requires an explicit staff selection.
+
+    paymentValidityMinutes: paymentValiditySchema.optional()
 
 };
 
 // ==================== COMMON VALIDATION ====================
 
-function validateInvoiceFields(data, ctx) {
+function validateCommonInvoice(data, ctx) {
 
-    const expectedCurrency =
-
-        data.billingCountry === "US"
-
-            ? "USD"
-
-            : "CAD";
-
-    if (data.currency !== expectedCurrency) {
-
-        ctx.addIssue({
-
-            code: "custom",
-
-            path: ["currency"],
-
-            message:
-                `Expected currency: ${expectedCurrency}`
-
-        });
-
-    }
-
-    // Service duration value and unit
-    // must be supplied together.
+    // United States invoices must use USD.
 
     if (
 
-        (data.durationValue !== undefined) !==
+        data.billingCountry === "US" &&
 
-        (data.durationUnit !== undefined)
+        data.currency !== "USD"
 
     ) {
 
         ctx.addIssue({
 
-            code: "custom",
+            code: z.ZodIssueCode.custom,
+
+            path: ["currency"],
+
+            message:
+                "United States invoices must use USD"
+
+        });
+
+    }
+
+    // Canadian invoices must use CAD.
+
+    if (
+
+        data.billingCountry === "CA" &&
+
+        data.currency !== "CAD"
+
+    ) {
+
+        ctx.addIssue({
+
+            code: z.ZodIssueCode.custom,
+
+            path: ["currency"],
+
+            message:
+                "Canadian invoices must use CAD"
+
+        });
+
+    }
+
+    // Service duration and its unit must be provided together.
+
+    const hasDurationValue =
+
+        data.durationValue !== undefined;
+
+    const hasDurationUnit =
+
+        data.durationUnit !== undefined;
+
+    if (hasDurationValue !== hasDurationUnit) {
+
+        ctx.addIssue({
+
+            code: z.ZodIssueCode.custom,
 
             path: ["durationValue"],
 
             message:
-                "Service duration value and unit must be provided together"
+                "Provide both service duration and duration unit"
 
         });
 
@@ -151,133 +242,141 @@ function validateInvoiceFields(data, ctx) {
 
 }
 
-// ==================== SESSION INVOICE ====================
+// ==================== SUPPORT SESSION INVOICE ====================
 
 export const createInvoiceSchema = z.object({
 
-    supportSessionId:
-        z.string().uuid(),
+    supportSessionId: z.string()
+
+        .uuid("Invalid support session ID"),
 
     ...commonInvoiceFields
 
-})
-    .strict()
-    .superRefine(validateInvoiceFields);
+}).strict().superRefine((data, ctx) => {
+
+    validateCommonInvoice(data, ctx);
+
+});
 
 // ==================== STANDALONE INVOICE ====================
 
 export const createStandaloneInvoiceSchema = z.object({
 
-    customerId:
-        z.string().uuid(),
+    customerId: z.string()
+
+        .uuid("Invalid customer ID"),
 
     serviceDiagnosis: z.string()
+
         .trim()
+
         .min(5)
+
         .max(10000)
+
         .optional(),
 
     ...commonInvoiceFields
 
-})
-    .strict()
-    .superRefine((data, ctx) => {
-
-        validateInvoiceFields(data, ctx);
-
-        if (
-
-            !data.serviceDiagnosis &&
-
-            !data.resolutionSummary
-
-        ) {
-
-            ctx.addIssue({
-
-                code: "custom",
-
-                path: ["serviceDiagnosis"],
-
-                message:
-                    "Technical diagnosis or resolution summary is required"
-
-            });
-
-        }
-
-    });
-
-// ==================== PUBLISH INVOICE ====================
-
-export const publishInvoiceSchema = z.object({
-
-    expiresIn: z.object({
-
-        value: z.number()
-            .int()
-            .min(1)
-            .max(43200),
-
-        unit: z.enum([
-
-            "MINUTES",
-
-            "HOURS",
-
-            "DAYS",
-
-            "MONTHS"
-
-        ])
-
-    })
-        .strict()
-        .optional()
-
 }).strict().superRefine((data, ctx) => {
 
-    if (!data.expiresIn) {
-        return;
-    }
+    validateCommonInvoice(data, ctx);
 
-    const multipliers = {
-
-        MINUTES: 1,
-
-        HOURS: 60,
-
-        DAYS: 1440,
-
-        MONTHS: 43200
-
-    };
-
-    const minutes =
-
-        data.expiresIn.value *
-
-        multipliers[data.expiresIn.unit];
+    // Direct-call invoices require a recorded diagnosis.
 
     if (
 
-        minutes < 1 ||
+        !data.serviceDiagnosis &&
 
-        minutes > 43200
+        !data.resolutionSummary
 
     ) {
 
         ctx.addIssue({
 
-            code: "custom",
+            code: z.ZodIssueCode.custom,
 
-            path: ["expiresIn"],
+            path: ["serviceDiagnosis"],
 
             message:
-                "Payment link validity must be between 1 minute and 30 days"
+                "A technical diagnosis or resolution summary is required"
 
         });
 
     }
 
 });
+
+// ==================== PAYMENT EXPIRATION ====================
+
+const paymentExpirySchema = z.object({
+
+    value: z.number()
+
+        .int("Payment validity must be a whole number")
+
+        .min(1, "Select a payment validity greater than zero")
+
+        .max(MAX_PAYMENT_VALIDITY_MINUTES),
+
+    unit: z.enum([
+
+        "MINUTES",
+
+        "HOURS",
+
+        "DAYS"
+
+    ])
+
+}).strict().superRefine((data, ctx) => {
+
+    const unitMultipliers = {
+
+        MINUTES: 1,
+
+        HOURS: 60,
+
+        DAYS: 1440
+
+    };
+
+    const totalMinutes =
+
+        data.value * unitMultipliers[data.unit];
+
+    if (
+
+        !Number.isSafeInteger(totalMinutes) ||
+
+        totalMinutes < 1 ||
+
+        totalMinutes > MAX_PAYMENT_VALIDITY_MINUTES
+
+    ) {
+
+        ctx.addIssue({
+
+            code: z.ZodIssueCode.custom,
+
+            path: ["value"],
+
+            message:
+                "Payment validity must be between one minute and 30 days"
+
+        });
+
+    }
+
+});
+
+// ==================== PUBLISH / REISSUE INVOICE ====================
+
+export const publishInvoiceSchema = z.object({
+
+    // Mandatory for both publication and reissue.
+    // No automatically selected expiration period.
+
+    expiresIn: paymentExpirySchema
+
+}).strict();

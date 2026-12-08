@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Eye, Pencil, Search, X, Receipt } from 'lucide-react';
+import { ArrowLeft, Eye, Pencil, Search, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { adminService } from '@/services/admin.service';
 import { apiClient } from '@/services/api';
@@ -13,8 +13,6 @@ import { OnboardingStatusBadge, PaymentStatusBadge } from '@/components/common/S
 import { PaginationControls } from '@/components/dashboard/PaginationControls';
 import { Button } from '@/components/ui/Button';
 import { formatCurrency, formatDate } from '@/utils/formatters';
-import { InvoiceBuilder } from '@/components/invoice/InvoiceBuilder';
-import { invoiceService } from '@/services/invoice.service';
 import { CustomerInvoiceHistory } from '@/components/invoice/CustomerInvoiceHistory';
 import type { CustomerRecord } from '@/types/domain.types';
 
@@ -27,15 +25,6 @@ export const AdminCustomersPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [page, setPage] = useState(1);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerRecord | null>(null);
-  const [builderOpen, setBuilderOpen] = useState(false);
-  const [draftInvoiceId, setDraftInvoiceId] = useState<string | undefined>();
-  const invoiceHistory = useQuery({
-    queryKey: ['customer-invoices', selectedCustomer?.id],
-    queryFn: () => invoiceService.getCustomerInvoices(selectedCustomer!.id),
-    enabled: Boolean(selectedCustomer) && !env.useMockApi,
-  });
-  const customerNumber = selectedCustomer && 'customerNumber' in selectedCustomer &&
-    typeof selectedCustomer.customerNumber === 'number' ? selectedCustomer.customerNumber : null;
   const [editingCustomer, setEditingCustomer] = useState<CustomerRecord | null>(null);
   const [editName, setEditName] = useState('');
   const [editEmail, setEditEmail] = useState('');
@@ -217,7 +206,7 @@ export const AdminCustomersPage: React.FC = () => {
                           type="button"
                           size="sm"
                           variant="outline"
-                          onClick={() => { setBuilderOpen(false); setDraftInvoiceId(undefined); setSelectedCustomer(customer); }}
+                          onClick={() => { setSelectedCustomer(customer); }}
                         >
                           <Eye className="h-3.5 w-3.5" />
                           Inspect
@@ -245,7 +234,7 @@ export const AdminCustomersPage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  onClick={() => { setBuilderOpen(false); setDraftInvoiceId(undefined); setSelectedCustomer(null); }}
+                  onClick={() => { setSelectedCustomer(null); }}
                   className="inline-flex items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-[#F8FAFC] px-3.5 py-2 text-xs font-semibold text-[#0F172A] transition-colors hover:bg-slate-100"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
@@ -265,7 +254,7 @@ export const AdminCustomersPage: React.FC = () => {
                 <PaymentStatusBadge status={selectedCustomer.latestPaymentStatus} />
                 <button
                   type="button"
-                  onClick={() => { setBuilderOpen(false); setDraftInvoiceId(undefined); setSelectedCustomer(null); }}
+                  onClick={() => { setSelectedCustomer(null); }}
                   aria-label="Close customer details"
                   className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500 transition-colors hover:border-slate-300 hover:text-[#0F172A]"
                 >
@@ -306,51 +295,7 @@ export const AdminCustomersPage: React.FC = () => {
 
               <CustomerInvoiceHistory key={selectedCustomer.id} customer={selectedCustomer} portal={isAdmin ? 'admin' : 'agent'} />
 
-            <section className="space-y-4 rounded-[20px] border border-[#E8EDF4] bg-white p-6">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-display text-sm font-bold text-navy-900">Direct-call Invoices</h3>
-                {!builderOpen && !env.useMockApi && isAdmin && (
-                  <Button type="button" size="sm" onClick={() => { setDraftInvoiceId(undefined); setBuilderOpen(true); }}>
-                    <Receipt className="h-4 w-4" /> Generate Invoice
-                  </Button>
-                )}
-              </div>
-              {builderOpen && (
-                <InvoiceBuilder
-                  key={`${selectedCustomer.id}:${draftInvoiceId ?? 'new'}`}
-                  customerId={selectedCustomer.id}
-                  customerNumber={customerNumber}
-                  customerName={selectedCustomer.fullName}
-                  draftInvoiceId={draftInvoiceId}
-                  onInvoiceChanged={() => { void invoiceHistory.refetch(); }}
-                />
-              )}
-              {invoiceHistory.isLoading ? (
-                <p className="text-xs text-slate-500">Loading invoices...</p>
-              ) : invoiceHistory.isError ? (
-                <div className="space-y-2">
-                  <p className="text-xs text-red-700">Unable to load invoice history.</p>
-                  <Button type="button" variant="outline" size="sm" onClick={() => { void invoiceHistory.refetch(); }}>Retry</Button>
-                </div>
-              ) : (invoiceHistory.data ?? []).filter(inv => inv.source === 'DIRECT_CALL').length === 0 ? (
-                <p className="text-xs text-slate-500">No direct-call invoices recorded yet.</p>
-              ) : (
-                <div className="divide-y divide-slate-100 border border-slate-200">
-                  {(invoiceHistory.data ?? []).filter(inv => inv.source === 'DIRECT_CALL').map(inv => (
-                    <div key={inv.id} className="space-y-1 p-3 text-xs">
-                      <p className="break-all font-semibold text-navy-900">{inv.invoiceNumber}</p>
-                      <p>{inv.currency} {Number(inv.totalAmount).toFixed(2)} · {inv.paymentExpired ? 'Payment link expired' : inv.status}</p>
-                      <p className="text-slate-500">{inv.source === 'DIRECT_CALL' ? 'Direct call' : 'Support session'}</p>
-                      {(inv.expiresAt ?? inv.publicTokenExpiresAt) && <p className="text-slate-500">Deadline: {new Date((inv.expiresAt ?? inv.publicTokenExpiresAt)!).toLocaleString()}</p>}
-                      {!builderOpen && !env.useMockApi && inv.source === 'DIRECT_CALL' && inv.status === 'DRAFT' && (
-                        <Button type="button" variant="outline" size="sm" onClick={() => { setDraftInvoiceId(inv.id); setBuilderOpen(true); }}>Open draft</Button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-              {builderOpen && <p className="text-xs text-slate-500">Copy the published link before closing this customer profile. Unpublished drafts can be reopened from invoice history.</p>}
-            </section>
+
 
               <div className="grid gap-6 lg:grid-cols-2">
                 <div className="rounded-[20px] border border-[#E8EDF4] bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">

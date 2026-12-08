@@ -1,4 +1,3 @@
-
 import prisma from "../config/prisma.js";
 import ApiError from "../utils/ApiError.js";
 import asyncHandler from "../utils/asyncHandler.js";
@@ -9,8 +8,25 @@ import {
 } from "../services/invoice-email.service.js";
 
 import {
+    sendSlackNotification,
+    escapeSlackText
+} from "../services/slack.service.js";
+
+import {
     validatePaymentRegion
 } from "../config/payment.config.js";
+
+import {
+    getInvoicePayPalOrder
+} from "../services/paypal.service.js";
+
+import {
+    verifyInvoiceOrder
+} from "../services/invoice-payment.service.js";
+
+import {
+    reconcileInvoicePayment
+} from "../services/invoice-reconciliation.service.js";
 
 import {
     calculateInvoice,
@@ -27,6 +43,7 @@ import {
 const uuidSchema = z.string().uuid();
 
 const publishInvoiceSchema = z.object({
+
     expiresIn: z.object({
 
         value: z.number()
@@ -37,11 +54,10 @@ const publishInvoiceSchema = z.object({
         unit: z.enum([
             "MINUTES",
             "HOURS",
-            "DAYS",
-            "MONTHS"
+            "DAYS"
         ])
 
-    }).strict().optional()
+    }).strict()
 
 }).strict();
 
@@ -50,13 +66,65 @@ function validateId(value, label = "ID") {
     const parsed = uuidSchema.safeParse(value);
 
     if (!parsed.success) {
+
         throw new ApiError(
             400,
             `Invalid ${label}`
         );
+
     }
 
     return parsed.data;
+
+}
+
+function validatePublicToken(token) {
+
+    if (
+        typeof token !== "string" ||
+        !/^[a-f0-9]{64}$/.test(token)
+    ) {
+
+        throw new ApiError(
+            404,
+            "Invoice not found"
+        );
+
+    }
+
+    return hashInvoiceToken(token);
+
+}
+
+function getSelectedValidity(body) {
+
+    const parsed =
+        publishInvoiceSchema.safeParse(body);
+
+    if (!parsed.success) {
+
+        throw new ApiError(
+            400,
+            "Select a valid payment expiration period"
+        );
+
+    }
+
+    const now = new Date();
+
+    const deadline = getInvoiceDueDate(
+        parsed.data.expiresIn,
+        now
+    );
+
+    const validity = (
+        deadline.getTime() - now.getTime()
+    ) / 60000;
+
+    validatePaymentValidity(validity);
+
+    return validity;
+
 }
 
 // ==================== STAFF AUTHORIZATION ====================
@@ -86,6 +154,7 @@ function verifyStaff(user) {
         );
 
     }
+
 }
 
 // ==================== SESSION ACCESS ====================
@@ -102,22 +171,31 @@ function invoiceSessionAccess(
         : {};
 
     if (user.role === "ADMIN") {
+
         return statusFilter;
+
     }
 
     if (user.role === "AGENT") {
 
         return {
+
             ...statusFilter,
+
             agentId: user.id
+
         };
 
     }
 
     return {
+
         ...statusFilter,
+
         superTechnicianId: user.id
+
     };
+
 }
 
 // ==================== INVOICE ACCESS ====================
@@ -146,10 +224,12 @@ function invoiceAccess(
                 source: "SUPPORT_SESSION",
 
                 supportSession: {
+
                     is: invoiceSessionAccess(
                         user,
                         activeOnly
                     )
+
                 }
             },
 
@@ -161,11 +241,13 @@ function invoiceAccess(
                     : {
                         createdById: user.id
                     })
+
             }
 
         ]
 
     };
+
 }
 
 // ==================== CUSTOMER ACCESS ====================
@@ -175,7 +257,9 @@ function customerAccess(user) {
     verifyStaff(user);
 
     if (user.role === "ADMIN") {
+
         return {};
+
     }
 
     return {
@@ -184,22 +268,30 @@ function customerAccess(user) {
 
             {
                 supportSessions: {
+
                     some: invoiceSessionAccess(user)
+
                 }
             },
 
             {
                 invoices: {
+
                     some: {
+
                         source: "DIRECT_CALL",
+
                         createdById: user.id
+
                     }
+
                 }
             }
 
         ]
 
     };
+
 }
 
 // ==================== CUSTOMER PROJECTION ====================
@@ -207,10 +299,15 @@ function customerAccess(user) {
 const customerSelect = {
 
     id: true,
+
     customerNumber: true,
+
     name: true,
+
     email: true,
+
     phone: true,
+
     company: true
 
 };
@@ -218,61 +315,95 @@ const customerSelect = {
 const publicCustomerSelect = {
 
     customerNumber: true,
+
     name: true
 
 };
 
-// ==================== STAFF INVOICE PROJECTION ====================
+// ==================== INVOICE PROJECTION ====================
 
 const invoiceDetailsInclude = {
 
     items: true,
 
     customer: {
+
         select: customerSelect
+
     },
 
     createdBy: {
+
         select: {
+
             id: true,
+
             name: true,
+
             role: true
+
         }
+
     },
 
     supportSession: {
+
         select: {
+
             id: true,
+
             category: true,
+
             issue: true,
+
             diagnosis: true,
+
             status: true,
 
             customer: {
+
                 select: customerSelect
+
             },
 
             agent: {
+
                 select: {
+
                     id: true,
+
                     name: true
+
                 }
+
             },
 
             superTechnician: {
+
                 select: {
+
                     id: true,
+
                     name: true
+
                 }
+
             },
 
             closedBy: {
+
                 select: {
+
                     id: true,
+
                     name: true
+
                 }
+
             }
+
         }
+
     }
 
 };
@@ -282,24 +413,35 @@ const invoiceDetailsInclude = {
 function sanitizeInvoice(invoice) {
 
     const {
+
         publicTokenHash,
+
         paypalInvoiceId,
+
         paymentUrl,
+
         ...safeInvoice
+
     } = invoice;
 
     return {
+
         ...safeInvoice,
+
         paymentUrl: null
+
     };
+
 }
 
-// ==================== EFFECTIVE PAYMENT DEADLINE ====================
+// ==================== EFFECTIVE DEADLINE ====================
 
 function getEffectiveDeadline(invoice) {
 
     if (!invoice.publicTokenExpiresAt) {
+
         return null;
+
     }
 
     const tokenExpiry = new Date(
@@ -307,11 +449,15 @@ function getEffectiveDeadline(invoice) {
     ).getTime();
 
     if (!Number.isFinite(tokenExpiry)) {
+
         return null;
+
     }
 
     if (!invoice.dueDate) {
+
         return new Date(tokenExpiry);
+
     }
 
     const dueDate = new Date(
@@ -319,17 +465,18 @@ function getEffectiveDeadline(invoice) {
     ).getTime();
 
     if (!Number.isFinite(dueDate)) {
-        return null;
-    }
 
-    // Neither deadline can extend the other.
+        return null;
+
+    }
 
     return new Date(
         Math.min(tokenExpiry, dueDate)
     );
+
 }
 
-// ==================== PAYPAL AVAILABILITY ====================
+// ==================== PAYMENT AVAILABILITY ====================
 
 function isPaymentAvailable(invoice) {
 
@@ -370,9 +517,10 @@ function isPaymentAvailable(invoice) {
         invoice.totalAmount.gt(0)
 
     );
+
 }
 
-// ==================== PAYMENT EXPIRED FLAG ====================
+// ==================== PAYMENT EXPIRED ====================
 
 function isPaymentExpired(invoice) {
 
@@ -380,7 +528,9 @@ function isPaymentExpired(invoice) {
         !["SENT", "PROCESSING"]
             .includes(invoice.status)
     ) {
+
         return false;
+
     }
 
     const deadline =
@@ -393,6 +543,7 @@ function isPaymentExpired(invoice) {
         deadline.getTime() <= Date.now()
 
     );
+
 }
 
 // ==================== INVOICE RESPONSE ====================
@@ -404,13 +555,19 @@ function formatInvoiceResponse(invoice) {
         ...sanitizeInvoice(invoice),
 
         customer:
+
             invoice.customer ||
+
             invoice.supportSession?.customer ||
+
             null,
 
         serviceDiagnosis:
+
             invoice.serviceDiagnosis ||
+
             invoice.supportSession?.diagnosis ||
+
             null,
 
         paymentAvailable:
@@ -423,6 +580,7 @@ function formatInvoiceResponse(invoice) {
             getEffectiveDeadline(invoice)
 
     };
+
 }
 
 // ==================== BUILD INVOICE NOTES ====================
@@ -430,9 +588,13 @@ function formatInvoiceResponse(invoice) {
 function buildInvoiceNotes({
 
     technicalIssue,
+
     resolutionSummary,
+
     durationValue,
+
     durationUnit,
+
     notes
 
 }) {
@@ -440,8 +602,11 @@ function buildInvoiceNotes({
     const unitLabels = {
 
         MINUTES: "Minute(s)",
+
         HOURS: "Hour(s)",
+
         DAYS: "Day(s)",
+
         MONTHS: "Month(s)"
 
     };
@@ -451,7 +616,8 @@ function buildInvoiceNotes({
         durationValue && durationUnit
 
             ? `Service Duration: ${durationValue} ${
-                unitLabels[durationUnit] || durationUnit
+                unitLabels[durationUnit] ||
+                durationUnit
             }`
 
             : null;
@@ -475,8 +641,11 @@ function buildInvoiceNotes({
     const combinedNotes = [
 
         durationLine,
+
         issueLine,
+
         resolutionLine,
+
         notes?.trim() || null
 
     ]
@@ -484,9 +653,10 @@ function buildInvoiceNotes({
         .join("\n");
 
     return combinedNotes || null;
+
 }
 
-// ==================== SERIALIZABLE TRANSACTIONS ====================
+// ==================== SERIALIZABLE TRANSACTION ====================
 
 async function runSerializableTransaction(callback) {
 
@@ -501,16 +671,21 @@ async function runSerializableTransaction(callback) {
         try {
 
             return await prisma.$transaction(
+
                 callback,
+
                 {
                     isolationLevel: "Serializable"
                 }
+
             );
 
         } catch (error) {
 
             if (error.code !== "P2034") {
+
                 throw error;
+
             }
 
             if (attempt === maxAttempts) {
@@ -534,6 +709,202 @@ async function runSerializableTransaction(callback) {
         }
 
     }
+
+}
+
+// ==================== CUSTOMER EMAIL VALIDATION ====================
+
+function getInvoiceCustomer(invoice) {
+
+    const customer =
+
+        invoice.customer ||
+
+        invoice.supportSession?.customer;
+
+    if (
+
+        !customer?.email ||
+
+        !z.string()
+            .email()
+            .safeParse(customer.email)
+            .success
+
+    ) {
+
+        throw new ApiError(
+            400,
+            "Customer email is unavailable or invalid"
+        );
+
+    }
+
+    return customer;
+
+}
+
+// ==================== PUBLIC LINK GENERATION ====================
+
+function createPublicLink(validity, issuedAt) {
+
+    validatePaymentValidity(validity);
+
+    const {
+
+        token,
+
+        tokenHash,
+
+        expiresAt
+
+    } = generateInvoiceToken(
+
+        validity,
+
+        issuedAt
+
+    );
+
+    const frontendUrl =
+
+        process.env.FRONTEND_URL ||
+
+        "http://localhost:5173";
+
+    const invoiceUrl = new URL(
+
+        `/invoice/${token}`,
+
+        frontendUrl
+
+    ).toString();
+
+    return {
+
+        token,
+
+        tokenHash,
+
+        expiresAt,
+
+        invoiceUrl
+
+    };
+
+}
+
+// ==================== EMAIL DELIVERY ====================
+
+async function deliverInvoiceEmail(published) {
+
+    try {
+
+        await sendInvoiceEmail({
+
+            customer: published.customer,
+
+            invoice: published.invoice,
+
+            invoiceUrl: published.invoiceUrl
+
+        });
+
+        console.info(
+
+            "Invoice email accepted:",
+
+            published.invoice.invoiceNumber
+
+        );
+
+        return "ACCEPTED";
+
+    } catch (error) {
+
+        console.error(
+
+            "Invoice email failed:",
+
+            error.code || "EMAIL_SEND_FAILED"
+
+        );
+
+        return "FAILED";
+
+    }
+
+}
+
+// ==================== PUBLICATION RESPONSE ====================
+
+function formatPublishedInvoice(
+    published,
+    emailStatus
+) {
+
+    return {
+
+        invoiceId:
+            published.invoice.id,
+
+        invoiceNumber:
+            published.invoice.invoiceNumber,
+
+        invoiceUrl:
+            published.invoiceUrl,
+
+        publicToken:
+            published.token,
+
+        source:
+            published.invoice.source,
+
+        totalAmount:
+            published.invoice.totalAmount,
+
+        currency:
+            published.invoice.currency,
+
+        billingCountry:
+            published.invoice.billingCountry,
+
+        paymentUrl:
+            null,
+
+        paymentAvailable:
+            isPaymentAvailable(published.invoice),
+
+        paymentExpired:
+            isPaymentExpired(published.invoice),
+
+        paymentValidityMinutes:
+            published.validity,
+
+        dueDate:
+            published.expiresAt,
+
+        expiresAt:
+            published.expiresAt,
+
+        publicTokenExpiresAt:
+            published.expiresAt,
+
+        sentAt:
+            published.invoice.sentAt,
+
+        serverTime:
+            new Date(),
+
+        emailStatus,
+
+        emailRecipient:
+            published.customer.email,
+
+        status:
+            published.invoice.status
+
+    };
 
 }
 
@@ -588,32 +959,33 @@ export const createInvoice = asyncHandler(
         );
 
         const calculated = calculateInvoice(
+
             items,
+
             taxAmount,
+
             discount
+
         );
 
-        const combinedNotes =
-            buildInvoiceNotes({
+        const combinedNotes = buildInvoiceNotes({
 
-                technicalIssue,
+            technicalIssue,
 
-                resolutionSummary,
+            resolutionSummary,
 
-                durationValue,
+            durationValue,
 
-                durationUnit,
+            durationUnit,
 
-                notes
+            notes
 
-            });
+        });
 
         const invoice =
             await runSerializableTransaction(
 
                 async tx => {
-
-                    // ==================== LOCK SESSION ====================
 
                     const sessionWhere = {
 
@@ -632,7 +1004,9 @@ export const createInvoice = asyncHandler(
                             where: sessionWhere,
 
                             data: {
+
                                 updatedAt: new Date()
+
                             }
 
                         });
@@ -650,7 +1024,9 @@ export const createInvoice = asyncHandler(
                         await tx.supportSession.findUnique({
 
                             where: {
+
                                 id: supportSessionId
+
                             }
 
                         });
@@ -664,7 +1040,7 @@ export const createInvoice = asyncHandler(
 
                     }
 
-                    // ==================== PREVENT DUPLICATES ====================
+                    // Prevent duplicate case invoices.
 
                     const existing =
                         await tx.invoice.findFirst({
@@ -674,14 +1050,19 @@ export const createInvoice = asyncHandler(
                                 supportSessionId,
 
                                 status: {
+
                                     not: "CANCELLED"
+
                                 }
 
                             },
 
                             select: {
+
                                 id: true,
+
                                 status: true
+
                             }
 
                         });
@@ -702,8 +1083,6 @@ export const createInvoice = asyncHandler(
 
                     }
 
-                    // ==================== TECHNICAL DIAGNOSIS ====================
-
                     const resolvedDiagnosis =
 
                         resolutionSummary?.trim() ||
@@ -713,8 +1092,11 @@ export const createInvoice = asyncHandler(
                         "";
 
                     if (
+
                         resolvedDiagnosis.length < 5 ||
+
                         resolvedDiagnosis.length > 10000
+
                     ) {
 
                         throw new ApiError(
@@ -724,17 +1106,20 @@ export const createInvoice = asyncHandler(
 
                     }
 
-                    // ==================== UPDATE SESSION RESOLUTION ====================
-
                     if (
+
                         technicalIssue?.trim() ||
+
                         resolutionSummary?.trim()
+
                     ) {
 
                         await tx.supportSession.update({
 
                             where: {
+
                                 id: supportSessionId
+
                             },
 
                             data: {
@@ -742,8 +1127,10 @@ export const createInvoice = asyncHandler(
                                 ...(technicalIssue?.trim()
 
                                     ? {
+
                                         issue:
                                             technicalIssue.trim()
+
                                     }
 
                                     : {}),
@@ -751,8 +1138,10 @@ export const createInvoice = asyncHandler(
                                 ...(resolutionSummary?.trim()
 
                                     ? {
+
                                         diagnosis:
                                             resolvedDiagnosis
+
                                     }
 
                                     : {})
@@ -762,8 +1151,6 @@ export const createInvoice = asyncHandler(
                         });
 
                     }
-
-                    // ==================== CREATE INVOICE ====================
 
                     return tx.invoice.create({
 
@@ -807,10 +1194,14 @@ export const createInvoice = asyncHandler(
 
                             paymentValidityMinutes,
 
-                            status: "DRAFT",
+                            status:
+                                "DRAFT",
 
                             items: {
-                                create: calculated.items
+
+                                create:
+                                    calculated.items
+
                             }
 
                         },
@@ -825,13 +1216,21 @@ export const createInvoice = asyncHandler(
             );
 
         console.info(
+
             "[SECURITY] Session invoice created",
+
             {
+
                 invoiceId: invoice.id,
+
                 staffId: req.user.id,
+
                 supportSessionId,
+
                 timestamp: new Date().toISOString()
+
             }
+
         );
 
         return res.status(201).json({
@@ -911,8 +1310,11 @@ export const createStandaloneInvoice = asyncHandler(
             "";
 
         if (
+
             resolvedDiagnosis.length < 5 ||
+
             resolvedDiagnosis.length > 10000
+
         ) {
 
             throw new ApiError(
@@ -923,32 +1325,33 @@ export const createStandaloneInvoice = asyncHandler(
         }
 
         const calculated = calculateInvoice(
+
             items,
+
             taxAmount,
+
             discount
+
         );
 
-        const combinedNotes =
-            buildInvoiceNotes({
+        const combinedNotes = buildInvoiceNotes({
 
-                technicalIssue,
+            technicalIssue,
 
-                resolutionSummary,
+            resolutionSummary,
 
-                durationValue,
+            durationValue,
 
-                durationUnit,
+            durationUnit,
 
-                notes
+            notes
 
-            });
+        });
 
         const invoice =
             await runSerializableTransaction(
 
                 async tx => {
-
-                    // ==================== VERIFY CUSTOMER ACCESS ====================
 
                     const customer =
                         await tx.customer.findFirst({
@@ -962,10 +1365,15 @@ export const createStandaloneInvoice = asyncHandler(
                             },
 
                             select: {
+
                                 id: true,
+
                                 customerNumber: true,
+
                                 name: true,
+
                                 email: true
+
                             }
 
                         });
@@ -980,9 +1388,14 @@ export const createStandaloneInvoice = asyncHandler(
                     }
 
                     if (
+
                         !customer.email ||
-                        !z.string().email()
-                            .safeParse(customer.email).success
+
+                        !z.string()
+                            .email()
+                            .safeParse(customer.email)
+                            .success
+
                     ) {
 
                         throw new ApiError(
@@ -991,8 +1404,6 @@ export const createStandaloneInvoice = asyncHandler(
                         );
 
                     }
-
-                    // ==================== CREATE DIRECT INVOICE ====================
 
                     return tx.invoice.create({
 
@@ -1041,7 +1452,10 @@ export const createStandaloneInvoice = asyncHandler(
                                 "DRAFT",
 
                             items: {
-                                create: calculated.items
+
+                                create:
+                                    calculated.items
+
                             }
 
                         },
@@ -1056,13 +1470,21 @@ export const createStandaloneInvoice = asyncHandler(
             );
 
         console.info(
+
             "[SECURITY] Standalone invoice created",
+
             {
+
                 invoiceId: invoice.id,
+
                 customerId,
+
                 staffId: req.user.id,
+
                 timestamp: new Date().toISOString()
+
             }
+
         );
 
         return res.status(201).json({
@@ -1088,8 +1510,11 @@ export const getInvoiceById = asyncHandler(
     async (req, res) => {
 
         const invoiceId = validateId(
+
             req.params.id,
+
             "invoice ID"
+
         );
 
         const invoice =
@@ -1144,8 +1569,11 @@ export const getCustomerInvoices = asyncHandler(
         verifyStaff(req.user);
 
         const customerId = validateId(
+
             req.params.customerId,
+
             "customer ID"
+
         );
 
         const customer =
@@ -1160,7 +1588,9 @@ export const getCustomerInvoices = asyncHandler(
                 },
 
                 select: {
+
                     id: true
+
                 }
 
             });
@@ -1213,6 +1643,10 @@ export const getCustomerInvoices = asyncHandler(
 
                     publicTokenRevokedAt: true,
 
+                    renewalRequestedAt: true,
+
+                    renewalSlackStatus: true,
+
                     dueDate: true,
 
                     createdAt: true,
@@ -1224,7 +1658,9 @@ export const getCustomerInvoices = asyncHandler(
                 },
 
                 orderBy: {
+
                     createdAt: "desc"
+
                 },
 
                 take: 100
@@ -1244,7 +1680,8 @@ export const getCustomerInvoices = asyncHandler(
 
                 ...invoice,
 
-                paymentUrl: null,
+                paymentUrl:
+                    null,
 
                 paymentAvailable:
                     isPaymentAvailable(invoice),
@@ -1272,35 +1709,25 @@ export const publishInvoice = asyncHandler(
         verifyStaff(req.user);
 
         const invoiceId = validateId(
+
             req.params.id,
+
             "invoice ID"
+
         );
 
-        const parsed =
-            publishInvoiceSchema.safeParse(
-                req.body ?? {}
-            );
+        // A technician must explicitly select
+        // the payment validity before publication.
 
-        if (!parsed.success) {
-
-            throw new ApiError(
-
-                400,
-
-                parsed.error.issues[0]?.message ||
-                "Invalid invoice publication request"
-
-            );
-
-        }
+        const validity =
+            getSelectedValidity(req.body);
 
         const publishAccessFilter =
+
             invoiceAccess(
                 req.user,
                 true
             );
-
-        // ==================== TRANSACTION ====================
 
         const published =
             await runSerializableTransaction(
@@ -1342,27 +1769,14 @@ export const publishInvoice = asyncHandler(
                     }
 
                     const customer =
-
-                        invoice.customer ||
-
-                        invoice.supportSession?.customer;
-
-                    if (
-                        !customer?.email ||
-                        !z.string().email()
-                            .safeParse(customer.email).success
-                    ) {
-
-                        throw new ApiError(
-                            400,
-                            "Customer email is unavailable or invalid"
-                        );
-
-                    }
+                        getInvoiceCustomer(invoice);
 
                     validatePaymentRegion(
+
                         invoice.billingCountry,
+
                         invoice.currency
+
                     );
 
                     if (invoice.totalAmount.lte(0)) {
@@ -1374,79 +1788,15 @@ export const publishInvoice = asyncHandler(
 
                     }
 
-                    // ==================== PUBLICATION TIMESTAMP ====================
-
                     const sentAt = new Date();
 
-                    let validity =
-                        invoice.paymentValidityMinutes;
-
-                    // Support friend's publication format:
-                    // expiresIn: { value: 2, unit: "HOURS" }
-
-                    if (parsed.data.expiresIn) {
-
-                        const selectedDeadline =
-                            getInvoiceDueDate(
-
-                                parsed.data.expiresIn,
-
-                                sentAt
-
-                            );
-
-                        validity =
-
-                            (
-                                selectedDeadline.getTime() -
-
-                                sentAt.getTime()
-                            ) / 60000;
-
-                    }
-
-                    validatePaymentValidity(
-                        validity
-                    );
-
-                    // ==================== GENERATE SECURE TOKEN ====================
-
-                    const {
-
-                        token,
-
-                        tokenHash,
-
-                        expiresAt
-
-                    } = generateInvoiceToken(
+                    const link = createPublicLink(
 
                         validity,
 
                         sentAt
 
                     );
-
-                    // Both deadlines are identical
-                    // for newly published invoices.
-
-                    const dueDate = expiresAt;
-
-                    const frontendUrl =
-
-                        process.env.FRONTEND_URL ||
-
-                        "http://localhost:5173";
-
-                    const invoiceUrl = new URL(
-
-                        `/invoice/${token}`,
-
-                        frontendUrl
-
-                    ).toString();
-
-                    // ==================== PUBLISH INVOICE ====================
 
                     const updated =
                         await tx.invoice.updateMany({
@@ -1457,8 +1807,7 @@ export const publishInvoice = asyncHandler(
 
                                 status: "DRAFT",
 
-                                updatedAt:
-                                    invoice.updatedAt,
+                                updatedAt: invoice.updatedAt,
 
                                 ...publishAccessFilter
 
@@ -1467,10 +1816,10 @@ export const publishInvoice = asyncHandler(
                             data: {
 
                                 publicTokenHash:
-                                    tokenHash,
+                                    link.tokenHash,
 
                                 publicTokenExpiresAt:
-                                    expiresAt,
+                                    link.expiresAt,
 
                                 publicTokenRevokedAt:
                                     null,
@@ -1478,7 +1827,8 @@ export const publishInvoice = asyncHandler(
                                 paymentValidityMinutes:
                                     validity,
 
-                                dueDate,
+                                dueDate:
+                                    link.expiresAt,
 
                                 status:
                                     "SENT",
@@ -1502,7 +1852,9 @@ export const publishInvoice = asyncHandler(
                         await tx.invoice.findUnique({
 
                             where: {
+
                                 id: invoice.id
+
                             },
 
                             include:
@@ -1517,17 +1869,9 @@ export const publishInvoice = asyncHandler(
 
                         customer,
 
-                        token,
-
-                        invoiceUrl,
-
                         validity,
 
-                        expiresAt,
-
-                        dueDate,
-
-                        sentAt
+                        ...link
 
                     };
 
@@ -1535,61 +1879,30 @@ export const publishInvoice = asyncHandler(
 
             );
 
-        // ==================== EMAIL DELIVERY ====================
-
-        let emailStatus = "FAILED";
-
-        try {
-
-            await sendInvoiceEmail({
-
-                customer:
-                    published.customer,
-
-                invoice:
-                    published.invoice,
-
-                invoiceUrl:
-                    published.invoiceUrl
-
-            });
-
-            emailStatus = "ACCEPTED";
-
-            console.log(
-
-                "Invoice email accepted:",
-
-                published.invoice.invoiceNumber
-
-            );
-
-        } catch (error) {
-
-            console.error(
-
-                "Invoice email failed:",
-
-                error.code ||
-                "EMAIL_SEND_FAILED"
-
-            );
-
-        }
-
-        // ==================== AUDIT LOG ====================
+        const emailStatus =
+            await deliverInvoiceEmail(published);
 
         console.info(
-            "[SECURITY] Invoice published",
-            {
-                invoiceId: published.invoice.id,
-                staffId: req.user.id,
-                validityMinutes: published.validity,
-                expiresAt: published.expiresAt.toISOString()
-            }
-        );
 
-        // ==================== FINAL RESPONSE ====================
+            "[SECURITY] Invoice published",
+
+            {
+
+                invoiceId:
+                    published.invoice.id,
+
+                staffId:
+                    req.user.id,
+
+                validityMinutes:
+                    validity,
+
+                expiresAt:
+                    published.expiresAt.toISOString()
+
+            }
+
+        );
 
         res.set(
             "Cache-Control",
@@ -1608,72 +1921,13 @@ export const publishInvoice = asyncHandler(
 
                     : "Invoice published, but email delivery failed",
 
-            data: {
+            data: formatPublishedInvoice(
 
-                invoiceId:
-                    published.invoice.id,
+                published,
 
-                invoiceNumber:
-                    published.invoice.invoiceNumber,
+                emailStatus
 
-                invoiceUrl:
-                    published.invoiceUrl,
-
-                publicToken:
-                    published.token,
-
-                source:
-                    published.invoice.source,
-
-                totalAmount:
-                    published.invoice.totalAmount,
-
-                currency:
-                    published.invoice.currency,
-
-                billingCountry:
-                    published.invoice.billingCountry,
-
-                paymentUrl:
-                    null,
-
-                paymentAvailable:
-                    isPaymentAvailable(
-                        published.invoice
-                    ),
-
-                paymentExpired:
-                    isPaymentExpired(
-                        published.invoice
-                    ),
-
-                paymentValidityMinutes:
-                    published.validity,
-
-                dueDate:
-                    published.dueDate,
-
-                expiresAt:
-                    published.expiresAt,
-
-                publicTokenExpiresAt:
-                    published.expiresAt,
-
-                sentAt:
-                    published.sentAt,
-
-                serverTime:
-                    new Date(),
-
-                emailStatus,
-
-                emailRecipient:
-                    published.customer.email,
-
-                status:
-                    published.invoice.status
-
-            }
+            )
 
         });
 
@@ -1687,22 +1941,8 @@ export const getPublicInvoice = asyncHandler(
 
     async (req, res) => {
 
-        const { token } = req.params;
-
-        if (
-
-            typeof token !== "string" ||
-
-            !/^[a-f0-9]{64}$/.test(token)
-
-        ) {
-
-            throw new ApiError(
-                404,
-                "Invoice not found"
-            );
-
-        }
+        const tokenHash =
+            validatePublicToken(req.params.token);
 
         const invoice =
             await prisma.invoice.findFirst({
@@ -1710,22 +1950,29 @@ export const getPublicInvoice = asyncHandler(
                 where: {
 
                     publicTokenHash:
-                        hashInvoiceToken(token),
+                        tokenHash,
 
                     publicTokenRevokedAt:
                         null,
 
                     publicTokenExpiresAt: {
+
                         gt: new Date()
+
                     },
 
                     status: {
 
                         in: [
+
                             "SENT",
+
                             "PROCESSING",
+
                             "PAID",
+
                             "REFUNDED"
+
                         ]
 
                     }
@@ -1841,8 +2088,7 @@ export const getPublicInvoice = asyncHandler(
 
             null;
 
-        const serverTime =
-            new Date();
+        const serverTime = new Date();
 
         const expiresAt =
             getEffectiveDeadline(invoice);
@@ -1859,6 +2105,7 @@ export const getPublicInvoice = asyncHandler(
                         expiresAt.getTime() -
 
                         serverTime.getTime()
+
                     ) / 1000
 
                 )
@@ -1911,4 +2158,1270 @@ export const getPublicInvoice = asyncHandler(
 
     }
 
+);
+
+// ============================================================
+// NEW FEATURE: EXPIRED INVOICE REQUESTS
+// ============================================================
+
+// ==================== FIND EXPIRED INVOICE ====================
+
+async function findExpiredInvoice(db, tokenHash) {
+
+    const invoice =
+        await db.invoice.findFirst({
+
+            where: {
+
+                publicTokenHash:
+                    tokenHash,
+
+                publicTokenRevokedAt:
+                    null,
+
+                status: {
+
+                    in: [
+
+                        "SENT",
+
+                        "PROCESSING"
+
+                    ]
+
+                },
+
+                paidAt:
+                    null
+
+            },
+
+            select: {
+
+                id: true,
+
+                invoiceNumber: true,
+
+                status: true,
+
+                publicTokenExpiresAt: true,
+
+                publicTokenRevokedAt: true,
+
+                dueDate: true,
+
+                renewalRequestedAt: true,
+
+                renewalSlackStatus: true,
+
+                updatedAt: true
+
+            }
+
+        });
+
+    if (!invoice || !isPaymentExpired(invoice)) {
+
+        throw new ApiError(
+
+            404,
+
+            "Invoice is unavailable for renewal"
+
+        );
+
+    }
+
+    return invoice;
+
+}
+
+// ==================== GET RENEWAL STATUS ====================
+
+export const getRenewalStatus = asyncHandler(
+
+    async (req, res) => {
+
+        const tokenHash =
+            validatePublicToken(req.params.token);
+
+        const invoice =
+            await findExpiredInvoice(
+
+                prisma,
+
+                tokenHash
+
+            );
+
+        res.set(
+            "Cache-Control",
+            "no-store"
+        );
+
+        return res.status(200).json({
+
+            success: true,
+
+            data: {
+
+                status:
+                    "EXPIRED",
+
+                requested:
+                    Boolean(invoice.renewalRequestedAt)
+
+            }
+
+        });
+
+    }
+
+);
+
+// ==================== REQUEST NEW INVOICE ====================
+
+export const requestRenewal = asyncHandler(
+
+    async (req, res) => {
+
+        const tokenHash =
+            validatePublicToken(req.params.token);
+
+        // Atomically record the first request.
+        // Repeated clicks do not create more requests.
+
+        const result =
+            await runSerializableTransaction(
+
+                async tx => {
+
+                    const invoice =
+                        await findExpiredInvoice(
+
+                            tx,
+
+                            tokenHash
+
+                        );
+
+                    if (invoice.renewalRequestedAt) {
+
+                        return {
+
+                            invoice,
+
+                            newlyRequested: false
+
+                        };
+
+                    }
+
+                    const requestedAt = new Date();
+
+                    const updated =
+                        await tx.invoice.updateMany({
+
+                            where: {
+
+                                id: invoice.id,
+
+                                publicTokenHash:
+                                    tokenHash,
+
+                                publicTokenRevokedAt:
+                                    null,
+
+                                renewalRequestedAt:
+                                    null,
+
+                                paidAt:
+                                    null,
+
+                                status: {
+
+                                    in: [
+
+                                        "SENT",
+
+                                        "PROCESSING"
+
+                                    ]
+
+                                },
+
+                                updatedAt:
+                                    invoice.updatedAt
+
+                            },
+
+                            data: {
+
+                                renewalRequestedAt:
+                                    requestedAt,
+
+                                renewalSlackStatus:
+                                    "PENDING"
+
+                            }
+
+                        });
+
+                    if (updated.count !== 1) {
+
+                        throw new ApiError(
+                            409,
+                            "Invoice has changed. Check the link again."
+                        );
+
+                    }
+
+                    return {
+
+                        invoice,
+
+                        newlyRequested: true,
+
+                        requestedAt
+
+                    };
+
+                }
+
+            );
+
+        // Only the first accepted request sends Slack.
+
+        if (result.newlyRequested) {
+
+            let slackStatus = "FAILED";
+
+            try {
+
+                const invoiceNumber =
+                    escapeSlackText(
+                        result.invoice.invoiceNumber
+                    );
+
+                const message = [
+
+                    ":warning: *New Invoice Link Requested*",
+
+                    "",
+
+                    "*INVOICE DETAILS*",
+
+                    `*Invoice Number:* ${invoiceNumber}`,
+
+                    `*Invoice ID:* ${result.invoice.id}`,
+
+                    `*Current Status:* ${result.invoice.status}`,
+
+                    `*Requested At (UTC):* ${result.requestedAt.toISOString()}`,
+
+                    "",
+
+                    "*REQUIRED ACTION*",
+
+                    "The customer's invoice payment link has expired.",
+
+                    "Review the invoice and verify any previous PayPal payment attempts.",
+
+                    "Select a new payment validity period and send a replacement link.",
+
+                    "",
+
+                    "_Lin & S ERP — Invoice Renewal_"
+
+                ].join("\n");
+
+                const delivery =
+                    await sendSlackNotification(
+
+                        message,
+
+                        "ERP"
+
+                    );
+
+                // Explicitly reported failures must not
+                // be recorded as successful delivery.
+
+                if (
+
+                    delivery === false ||
+
+                    delivery?.success === false ||
+
+                    delivery?.ok === false
+
+                ) {
+
+                    throw new Error(
+                        "Slack delivery unsuccessful"
+                    );
+
+                }
+
+                // This assumes the existing Slack helper
+                // throws or reports a failure on delivery errors.
+
+                slackStatus = "SENT";
+
+            } catch {
+
+                console.error(
+
+                    "[Slack] Invoice renewal notification failed",
+
+                    {
+
+                        invoiceId:
+                            result.invoice.id
+
+                    }
+
+                );
+
+            }
+
+            // Avoid overwriting a newer renewal cycle.
+
+            await prisma.invoice.updateMany({
+
+                where: {
+
+                    id:
+                        result.invoice.id,
+
+                    publicTokenHash:
+                        tokenHash,
+
+                    renewalRequestedAt:
+                        result.requestedAt
+
+                },
+
+                data: {
+
+                    renewalSlackStatus:
+                        slackStatus
+
+                }
+
+            });
+
+            console.info(
+
+                "[SECURITY] Invoice renewal requested",
+
+                {
+
+                    invoiceId:
+                        result.invoice.id,
+
+                    slackStatus,
+
+                    requestedAt:
+                        result.requestedAt.toISOString()
+
+                }
+
+            );
+
+        }
+
+        res.set(
+            "Cache-Control",
+            "no-store"
+        );
+
+        return res.status(
+
+            result.newlyRequested ? 201 : 200
+
+        ).json({
+
+            success: true,
+
+            message:
+                "Your invoice request has been recorded",
+
+            data: {
+
+                status:
+                    "EXPIRED",
+
+                requested:
+                    true
+
+            }
+
+        });
+
+    }
+
+);
+
+// ============================================================
+// NEW FEATURE: STAFF REISSUE INVOICE
+// ============================================================
+
+export const reissueInvoice = asyncHandler(
+
+    async (req, res) => {
+
+        verifyStaff(req.user);
+
+        const invoiceId = validateId(
+
+            req.params.id,
+
+            "invoice ID"
+
+        );
+
+        // Explicit new deadline is mandatory.
+
+        const validity =
+            getSelectedValidity(req.body);
+
+        const accessFilter =
+            invoiceAccess(req.user);
+
+        const published =
+            await runSerializableTransaction(
+
+                async tx => {
+
+                    const invoice =
+                        await tx.invoice.findFirst({
+
+                            where: {
+
+                                id: invoiceId,
+
+                                ...accessFilter
+
+                            },
+
+                            include:
+                                invoiceDetailsInclude
+
+                        });
+
+                    if (!invoice) {
+
+                        throw new ApiError(
+
+                            404,
+
+                            "Invoice not found or access denied"
+
+                        );
+
+                    }
+
+                    if (
+
+                        !["SENT", "PROCESSING"]
+                            .includes(invoice.status) ||
+
+                        invoice.paidAt
+
+                    ) {
+
+                        throw new ApiError(
+
+                            409,
+
+                            "This invoice cannot be reissued"
+
+                        );
+
+                    }
+
+                    if (
+
+                        !invoice.publicTokenHash ||
+
+                        invoice.publicTokenRevokedAt ||
+
+                        !isPaymentExpired(invoice)
+
+                    ) {
+
+                        throw new ApiError(
+
+                            409,
+
+                            "Only expired payment links can be reissued"
+
+                        );
+
+                    }
+
+                    if (!invoice.renewalRequestedAt) {
+
+                        throw new ApiError(
+
+                            409,
+
+                            "No replacement invoice request has been recorded"
+
+                        );
+
+                    }
+
+                    // Do not reissue invoices with existing
+                    // PayPal payment attempts until reconciliation
+                    // has confirmed that no payment can complete.
+
+                    const paymentAttempts =
+                        await tx.invoicePayment.count({
+
+                            where: {
+
+                                invoiceId:
+                                    invoice.id
+
+                            }
+
+                        });
+
+                    if (
+
+                        paymentAttempts > 0 ||
+
+                        invoice.status === "PROCESSING" ||
+
+                        invoice.paypalInvoiceId
+
+                    ) {
+
+                        throw new ApiError(
+
+                            409,
+
+                            "Existing payment attempts require reconciliation before a new link can be issued"
+
+                        );
+
+                    }
+
+                    const customer =
+                        getInvoiceCustomer(invoice);
+
+                    validatePaymentRegion(
+
+                        invoice.billingCountry,
+
+                        invoice.currency
+
+                    );
+
+                    if (invoice.totalAmount.lte(0)) {
+
+                        throw new ApiError(
+                            400,
+                            "Invalid invoice total"
+                        );
+
+                    }
+
+                    const issuedAt = new Date();
+
+                    const link = createPublicLink(
+
+                        validity,
+
+                        issuedAt
+
+                    );
+
+                    // Replace the old token hash.
+                    // The original invoice ID and number remain unchanged.
+
+                    const updated =
+                        await tx.invoice.updateMany({
+
+                            where: {
+
+                                id:
+                                    invoice.id,
+
+                                status:
+                                    "SENT",
+
+                                paidAt:
+                                    null,
+
+                                publicTokenHash:
+                                    invoice.publicTokenHash,
+
+                                publicTokenRevokedAt:
+                                    null,
+
+                                renewalRequestedAt:
+                                    invoice.renewalRequestedAt,
+
+                                updatedAt:
+                                    invoice.updatedAt,
+
+                                payments: {
+
+                                    none: {}
+
+                                },
+
+                                ...accessFilter
+
+                            },
+
+                            data: {
+
+                                publicTokenHash:
+                                    link.tokenHash,
+
+                                publicTokenExpiresAt:
+                                    link.expiresAt,
+
+                                publicTokenRevokedAt:
+                                    null,
+
+                                paymentValidityMinutes:
+                                    validity,
+
+                                dueDate:
+                                    link.expiresAt,
+
+                                renewalRequestedAt:
+                                    null,
+
+                                renewalSlackStatus:
+                                    null,
+
+                                paymentUrl:
+                                    null
+
+                            }
+
+                        });
+
+                    if (updated.count !== 1) {
+
+                        throw new ApiError(
+
+                            409,
+
+                            "Invoice has changed. Please review it again."
+
+                        );
+
+                    }
+
+                    const reissued =
+                        await tx.invoice.findUnique({
+
+                            where: {
+
+                                id:
+                                    invoice.id
+
+                            },
+
+                            include:
+                                invoiceDetailsInclude
+
+                        });
+
+                    return {
+
+                        invoice:
+                            reissued,
+
+                        customer,
+
+                        validity,
+
+                        ...link
+
+                    };
+
+                }
+
+            );
+
+        const emailStatus =
+            await deliverInvoiceEmail(published);
+
+        console.info(
+
+            "[SECURITY] Invoice link reissued",
+
+            {
+
+                invoiceId:
+                    published.invoice.id,
+
+                staffId:
+                    req.user.id,
+
+                validityMinutes:
+                    validity,
+
+                expiresAt:
+                    published.expiresAt.toISOString(),
+
+                emailStatus
+
+            }
+
+        );
+
+        res.set(
+            "Cache-Control",
+            "no-store"
+        );
+
+        return res.status(200).json({
+
+            success: true,
+
+            message:
+
+                emailStatus === "ACCEPTED"
+
+                    ? "Replacement invoice link generated and email accepted for delivery"
+
+                    : "Replacement link generated, but email delivery failed. Copy the new link for manual delivery."
+
+            ,
+
+            data: formatPublishedInvoice(
+
+                published,
+
+                emailStatus
+
+            )
+
+        });
+
+    }
+
+);
+// ==================== CREATE REPLACEMENT DRAFT ====================
+
+export const createReplacementDraft = asyncHandler(
+    async (req, res) => {
+
+        verifyStaff(req.user);
+
+        const invoiceId = validateId(
+            req.params.id,
+            "Invoice ID"
+        );
+
+        const accessFilter = invoiceAccess(req.user);
+
+        const original = await prisma.invoice.findFirst({
+            where: {
+                id: invoiceId,
+                ...accessFilter
+            },
+            include: {
+                ...invoiceDetailsInclude,
+                payments: true
+            }
+        });
+
+        if (!original) {
+            throw new ApiError(
+                404,
+                "Invoice not found or access denied"
+            );
+        }
+
+        if (
+            !["SENT", "PROCESSING"].includes(original.status) ||
+            original.paidAt ||
+            original.publicTokenRevokedAt ||
+            !original.publicTokenHash
+        ) {
+            throw new ApiError(
+                409,
+                "This invoice cannot be replaced"
+            );
+        }
+
+        if (!isPaymentExpired(original)) {
+            throw new ApiError(
+                409,
+                "The invoice payment link has not expired"
+            );
+        }
+
+        if (!original.renewalRequestedAt) {
+            throw new ApiError(
+                409,
+                "No replacement request has been recorded"
+            );
+        }
+
+        if (original.paypalInvoiceId) {
+            throw new ApiError(
+                409,
+                "Legacy PayPal invoice requires manual review"
+            );
+        }
+
+        if (
+            original.source === "SUPPORT_SESSION" &&
+            original.supportSession?.status !== "ACTIVE"
+        ) {
+            throw new ApiError(
+                409,
+                "The original support session is no longer active"
+            );
+        }
+
+        // Verify customer email before cancelling the old invoice.
+
+        getInvoiceCustomer(original);
+
+        validatePaymentRegion(
+            original.billingCountry,
+            original.currency
+        );
+
+        if (original.totalAmount.lte(0)) {
+            throw new ApiError(
+                409,
+                "Invalid original invoice total"
+            );
+        }
+
+        // ==================== VERIFY PREVIOUS PAYMENTS ====================
+
+        if (original.payments.length > 1) {
+            throw new ApiError(
+                409,
+                "Multiple payment attempts require manual reconciliation"
+            );
+        }
+
+        for (const payment of original.payments) {
+
+            if (
+                payment.provider !== "PAYPAL" ||
+                ["COMPLETED", "REFUNDED"].includes(payment.status)
+            ) {
+                throw new ApiError(
+                    409,
+                    "Previous payment requires reconciliation"
+                );
+            }
+
+            // An order creation request may have reached PayPal
+            // even if the local order ID was never saved.
+
+            if (!payment.paypalOrderId) {
+                throw new ApiError(
+                    409,
+                    "Previous PayPal order could not be identified safely"
+                );
+            }
+
+            let order;
+
+            try {
+
+                order = await getInvoicePayPalOrder(
+                    payment.paypalOrderId
+                );
+
+            } catch {
+
+                throw new ApiError(
+                    502,
+                    "Unable to verify the previous PayPal payment"
+                );
+
+            }
+
+            verifyInvoiceOrder(
+                order,
+                original,
+                payment
+            );
+
+            if (order.intent !== "CAPTURE") {
+                throw new ApiError(
+                    409,
+                    "Unexpected PayPal payment intent"
+                );
+            }
+
+            const captures = (
+                order.purchase_units ?? []
+            ).flatMap(unit =>
+                unit.payments?.captures ?? []
+            );
+
+            const authorizations = (
+                order.purchase_units ?? []
+            ).flatMap(unit =>
+                unit.payments?.authorizations ?? []
+            );
+
+            // ==================== ALREADY PAID ====================
+
+            if (
+                captures.length === 1 &&
+                captures[0].status === "COMPLETED" &&
+                captures[0].id
+            ) {
+
+                await reconcileInvoicePayment(
+                    payment.paypalOrderId,
+                    captures[0].id
+                );
+
+                return res.status(200).json({
+                    success: true,
+                    message: "Previous payment has been verified",
+                    data: {
+                        outcome: "PAID",
+                        invoiceId: original.id
+                    }
+                });
+
+            }
+
+            // Never discard an existing capture or authorization.
+
+            if (
+                captures.length > 0 ||
+                authorizations.length > 0 ||
+                payment.captureId
+            ) {
+                throw new ApiError(
+                    409,
+                    "Previous payment is pending or requires review"
+                );
+            }
+
+            const providerVoided =
+                order.status === "VOIDED";
+
+            // Our capture controller marks the payment PENDING
+            // before sending a capture request to PayPal.
+            //
+            // CREATED therefore represents an attempt that has
+            // not entered capture processing through this backend.
+
+            const neverClaimedForCapture =
+                payment.status === "CREATED" &&
+                [
+                    "CREATED",
+                    "SAVED",
+                    "APPROVED",
+                    "PAYER_ACTION_REQUIRED"
+                ].includes(order.status);
+
+            if (!providerVoided && !neverClaimedForCapture) {
+
+                throw new ApiError(
+                    409,
+                    "Previous payment is still being processed. Replacement is not safe yet."
+                );
+
+            }
+
+        }
+
+        // ==================== ATOMIC REPLACEMENT ====================
+
+        const replacement =
+            await runSerializableTransaction(async tx => {
+
+                // Lock the original invoice and revoke its token.
+                // Roll back everything if another process changed it.
+
+                const cancelled = await tx.invoice.updateMany({
+
+                    where: {
+                        id: original.id,
+
+                        status: original.status,
+
+                        paidAt: null,
+
+                        publicTokenHash:
+                            original.publicTokenHash,
+
+                        publicTokenRevokedAt: null,
+
+                        renewalRequestedAt:
+                            original.renewalRequestedAt,
+
+                        updatedAt:
+                            original.updatedAt,
+
+                        ...accessFilter
+                    },
+
+                    data: {
+                        status: "CANCELLED",
+
+                        publicTokenRevokedAt:
+                            new Date(),
+
+                        paymentUrl: null
+                    }
+
+                });
+
+                if (cancelled.count !== 1) {
+                    throw new ApiError(
+                        409,
+                        "Invoice changed during verification. Refresh and retry."
+                    );
+                }
+
+                const currentPayments =
+                    await tx.invoicePayment.findMany({
+                        where: {
+                            invoiceId: original.id
+                        }
+                    });
+
+                if (
+                    currentPayments.length !==
+                    original.payments.length
+                ) {
+                    throw new ApiError(
+                        409,
+                        "Payment state changed during verification"
+                    );
+                }
+
+                // Preserve the old payment record for auditing.
+                // A compare-and-set prevents replacing an attempt
+                // that entered capture processing during verification.
+
+                for (const payment of original.payments) {
+
+                    const updated =
+                        await tx.invoicePayment.updateMany({
+
+                            where: {
+                                id: payment.id,
+
+                                invoiceId:
+                                    original.id,
+
+                                status:
+                                    payment.status,
+
+                                paypalOrderId:
+                                    payment.paypalOrderId,
+
+                                captureId: null,
+
+                                updatedAt:
+                                    payment.updatedAt
+                            },
+
+                            data: {
+                                status: "FAILED",
+
+                                failureReason:
+                                    "Expired invoice replaced after payment verification",
+
+                                verifiedAt:
+                                    new Date()
+                            }
+
+                        });
+
+                    if (updated.count !== 1) {
+
+                        throw new ApiError(
+                            409,
+                            "Previous payment changed. Review it again."
+                        );
+
+                    }
+
+                }
+
+                // Confirm the support case is still accessible
+                // and active before creating a new case invoice.
+
+                if (original.source === "SUPPORT_SESSION") {
+
+                    const sessionLocked =
+                        await tx.supportSession.updateMany({
+
+                            where: {
+                                id: original.supportSessionId,
+
+                                ...invoiceSessionAccess(
+                                    req.user,
+                                    true
+                                )
+                            },
+
+                            data: {
+                                updatedAt: new Date()
+                            }
+
+                        });
+
+                    if (sessionLocked.count !== 1) {
+
+                        throw new ApiError(
+                            409,
+                            "Support session is no longer available"
+                        );
+
+                    }
+
+                    const existing =
+                        await tx.invoice.findFirst({
+                            where: {
+                                supportSessionId:
+                                    original.supportSessionId,
+
+                                status: {
+                                    not: "CANCELLED"
+                                }
+                            }
+                        });
+
+                    if (existing) {
+                        throw new ApiError(
+                            409,
+                            "Another invoice already exists for this case"
+                        );
+                    }
+
+                }
+
+                // ==================== CREATE NEW DRAFT ====================
+
+                return tx.invoice.create({
+
+                    data: {
+                        invoiceNumber:
+                            generateInvoiceNumber(),
+
+                        source:
+                            original.source,
+
+                        customerId:
+                            original.customerId ??
+                            original.supportSession?.customer?.id,
+
+                        supportSessionId:
+                            original.supportSessionId,
+
+                        createdById:
+                            req.user.id,
+
+                        billingCountry:
+                            original.billingCountry,
+
+                        currency:
+                            original.currency,
+
+                        subtotal:
+                            original.subtotal,
+
+                        taxAmount:
+                            original.taxAmount,
+
+                        discount:
+                            original.discount,
+
+                        totalAmount:
+                            original.totalAmount,
+
+                        notes:
+                            original.notes,
+
+                        serviceDiagnosis:
+                            original.serviceDiagnosis ??
+                            original.supportSession?.diagnosis,
+
+                        // Stored draft value only.
+                        // Publication requires a fresh selection.
+
+                        paymentValidityMinutes:
+                            original.paymentValidityMinutes,
+
+                        status: "DRAFT",
+
+                        items: {
+                            create: original.items.map(item => ({
+                                description:
+                                    item.description,
+
+                                quantity:
+                                    item.quantity,
+
+                                unitPrice:
+                                    item.unitPrice,
+
+                                amount:
+                                    item.amount
+                            }))
+                        }
+
+                    },
+
+                    include:
+                        invoiceDetailsInclude
+
+                });
+
+            });
+
+        console.info(
+            "[SECURITY] Replacement invoice draft created",
+            {
+                originalInvoiceId: original.id,
+                replacementInvoiceId: replacement.id,
+                staffId: req.user.id
+            }
+        );
+
+        return res.status(201).json({
+
+            success: true,
+
+            message:
+                "Replacement invoice draft created successfully",
+
+            data: {
+                outcome: "DRAFT_CREATED",
+
+                invoiceId:
+                    replacement.id,
+
+                invoiceNumber:
+                    replacement.invoiceNumber,
+
+                source:
+                    replacement.source,
+
+                supportSessionId:
+                    replacement.supportSessionId
+            }
+
+        });
+
+    }
 );

@@ -1,6 +1,10 @@
 
 import prisma from "../config/prisma.js";
 
+import {
+    registerPresenceSocket
+} from "./presence.socket.js";
+
 // ==================== CONFIGURATION ====================
 
 const VALID_ROLES = new Set([
@@ -20,6 +24,8 @@ const MAX_TIMER_DELAY = 2147483647;
 // ==================== REGISTER SUPPORT SOCKET ====================
 
 export const registerSupportSocket = (io) => {
+
+    registerPresenceSocket(io);
 
     io.on("connection", async (socket) => {
 

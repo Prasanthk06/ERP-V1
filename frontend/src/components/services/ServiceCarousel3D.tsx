@@ -98,7 +98,7 @@ export const ServiceCarousel3D: React.FC<ServiceCarousel3DProps> = ({
       tabIndex={0}
       onKeyDown={handleKeyDown}
       {...dragHandlers}
-      className="service-carousel-stage relative mx-auto h-[550px] w-full max-w-[1440px] select-none overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF] rounded-3xl sm:h-[600px]"
+      className="service-carousel-stage relative mx-auto h-[510px] w-full max-w-[1440px] select-none overflow-hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2855FF] rounded-3xl sm:h-[540px]"
     >
       {/* Screen-reader live announcement of active service */}
       <div className="sr-only" aria-live="polite">

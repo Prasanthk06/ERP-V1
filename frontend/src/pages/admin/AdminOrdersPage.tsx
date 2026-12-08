@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { InvoiceInspection } from '@/components/invoice/InvoiceInspection';
+import { env } from '@/config/env';
 import { useQuery } from '@tanstack/react-query';
 import { Eye, Search } from 'lucide-react';
 import { adminService } from '@/services/admin.service';
@@ -24,15 +26,15 @@ export const AdminOrdersPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold text-navy-900">Order Management</h1>
-        <p className="mt-1 text-xs text-slate-600">
-          Track corporate service orders, tax-inclusive amounts, payment verification, and
-          onboarding readiness.
+      <div className="rounded-3xl border border-indigo-100 bg-gradient-to-r from-white via-indigo-50/70 to-blue-50 px-6 py-5 shadow-sm">
+        <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">Finance workspace</p>
+        <h1 className="mt-1 font-display text-2xl font-bold text-navy-900">Orders &amp; Invoices</h1>
+        <p className="mt-1 text-sm text-slate-600">
+          Review service orders, invoice totals, payment verification, and customer billing details.
         </p>
       </div>
 
-      <div className="flex flex-wrap items-center gap-3 border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <div className="relative flex-1 min-w-[220px]">
           <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
           <input
@@ -44,7 +46,7 @@ export const AdminOrdersPage: React.FC = () => {
             }}
             placeholder="Search by order number, customer, or service..."
             aria-label="Search orders"
-            className="w-full rounded-sm border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm focus:border-corporate-blue focus:outline-none"
+            className="w-full rounded-xl border border-slate-200 bg-white py-2.5 pl-9 pr-3 text-sm shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100"
           />
         </div>
 
@@ -55,7 +57,7 @@ export const AdminOrdersPage: React.FC = () => {
             setStatusFilter(e.target.value);
             setPage(1);
           }}
-          className="rounded-sm border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-navy-900"
+          className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-navy-900 shadow-sm focus:border-indigo-500 focus:outline-none"
         >
           <option value="all">All Payment Statuses</option>
           <option value="payment_successful">Verified &amp; Paid</option>
@@ -82,7 +84,7 @@ export const AdminOrdersPage: React.FC = () => {
           }}
         />
       ) : (
-        <div className="overflow-hidden border border-slate-200 bg-white shadow-subtle">
+        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-slate-200 text-left text-xs">
               <thead className="bg-slate-50 font-semibold uppercase tracking-wider text-slate-500">
@@ -146,32 +148,42 @@ export const AdminOrdersPage: React.FC = () => {
         description={selectedOrder?.serviceName}
       >
         {selectedOrder && (
-          <div className="space-y-5 text-xs">
-            <div className="grid gap-3 border border-slate-200 bg-slate-50 p-4 sm:grid-cols-2">
+          <div className="mx-auto w-full max-w-5xl space-y-5 py-2 text-sm">
+            <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-blue-900 px-5 py-6 text-white sm:px-7">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-200">Service order</p><h2 className="mt-1 break-all font-mono text-sm font-bold !text-white sm:text-base">{selectedOrder.orderNumber}</h2><p className="mt-2 text-sm text-indigo-100">{selectedOrder.serviceName}</p></div>
+                  <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3"><p className="text-xs text-indigo-100">Total payable</p><p className="mt-1 font-display text-2xl font-bold tabular-nums">{formatCurrency(selectedOrder.finalPayableAmount, selectedOrder.currency)}</p></div>
+                </div>
+              </div>
+              <div className="grid gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
               <div>
-                <p className="text-slate-500">Customer</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Customer</p>
                 <p className="font-semibold text-navy-900">{selectedOrder.customerName}</p>
                 <p className="text-slate-600">{selectedOrder.customerEmail}</p>
               </div>
               <div>
-                <p className="text-slate-500">Company</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Company</p>
                 <p className="font-semibold text-navy-900">{selectedOrder.companyName}</p>
               </div>
               <div>
-                <p className="text-slate-500">Payment Provider</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Payment Provider</p>
                 <p className="font-semibold uppercase text-navy-900">
                   {selectedOrder.paymentProvider}
                 </p>
               </div>
               <div>
-                <p className="text-slate-500">Onboarding Session</p>
+                <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">Onboarding Session</p>
                 <p className="font-mono text-navy-900">
                   {selectedOrder.onboardingSessionId || 'Not initialized'}
                 </p>
               </div>
-            </div>
+              </div>
+            </section>
 
-            <div className="border border-slate-200 p-4 space-y-2">
+            <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              <h3 className="mb-4 font-display text-base font-bold text-navy-900">Order summary</h3>
+              <div className="space-y-3 text-sm">
               <div className="flex justify-between text-slate-600">
                 <span>Subtotal</span>
                 <span className="tabular-nums">
@@ -196,7 +208,17 @@ export const AdminOrdersPage: React.FC = () => {
                   {formatCurrency(selectedOrder.finalPayableAmount, selectedOrder.currency)}
                 </span>
               </div>
-            </div>
+              </div>
+            </section>
+            <section>
+              <h3 className="mb-3 font-display text-base font-bold text-navy-900">Invoice &amp; service items</h3>
+              {env.useMockApi ? (
+                <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                  <div className="grid grid-cols-[1fr_auto] gap-4 bg-slate-50 px-5 py-3 text-xs font-semibold uppercase tracking-wider text-slate-500"><span>Service</span><span>Amount</span></div>
+                  <div className="grid grid-cols-[1fr_auto] items-center gap-4 px-5 py-4"><div><p className="font-semibold text-slate-800">{selectedOrder.serviceName}</p><p className="mt-1 break-all font-mono text-xs font-semibold text-indigo-700">Invoice {selectedOrder.orderNumber}</p></div><p className="font-display text-lg font-bold tabular-nums text-indigo-900">{formatCurrency(selectedOrder.finalPayableAmount, selectedOrder.currency)}</p></div>
+                </div>
+              ) : <InvoiceInspection invoiceId={selectedOrder.id} />}
+            </section>
           </div>
         )}
       </Modal>

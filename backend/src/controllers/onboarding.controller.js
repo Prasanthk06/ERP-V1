@@ -11,19 +11,12 @@ import {
     sendSlackNotification
 } from "../services/slack.service.js";
 
-// ==================== SLACK HELPER ====================
+import {
+    notifyNewLead,
+    notifySupportRequest
+} from "../services/slack.service.js";
 
-function notifySlack(message) {
 
-    void sendSlackNotification(message).catch(() => {
-
-        console.error(
-            "[Slack] Unexpected notification failure."
-        );
-
-    });
-
-}
 
 // ==================== GET QUESTIONS ====================
 
@@ -129,19 +122,18 @@ export const createGuestCustomer = asyncHandler(
 
         // ==================== SLACK NOTIFICATION ====================
 
-        notifySlack(
-            [
-                ":bust_in_silhouette: *New Customer Registered*",
-                "",
-                `*Customer ID:* ${result.customer.customerNumber}`,
-                `*Service:* ${result.session.category}`,
-                "*Status:* Registration completed",
-                "*Next Step:* Awaiting assistance mode selection",
-                `*Time:* ${new Date().toISOString()}`,
-                "",
-                "_Lin & S ERP — Customer Onboarding_"
-            ].join("\n")
-        );
+        // ==================== MARKETING LEAD ====================
+
+        void notifyNewLead(
+            result.customer,
+            result.session.category
+        ).catch(() => {
+
+            console.error(
+                "[Slack] Lead notification failed."
+            );
+
+        });
 
         // ==================== RESPONSE ====================
 

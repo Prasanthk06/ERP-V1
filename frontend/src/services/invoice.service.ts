@@ -202,6 +202,9 @@ export interface Invoice {
 
   publicTokenRevokedAt?: string | null;
 
+  renewalRequestedAt?: string | null;
+  renewalSlackStatus?: 'PENDING' | 'SENT' | 'FAILED' | null;
+
   paymentAvailable?: boolean;
 
   paymentExpired?: boolean;
@@ -546,6 +549,27 @@ export const invoiceService = {
 
     return data.data;
 
+  },
+
+  async getRenewalStatus(token: string): Promise<{ status: 'EXPIRED' | 'UNAVAILABLE'; requested: boolean }> {
+    const { data } = await apiClient.get<ApiResponse<{ status: 'EXPIRED' | 'UNAVAILABLE'; requested: boolean }>>(
+      `/invoices/public/${encodeURIComponent(token)}/renewal-status`
+    );
+    return data.data;
+  },
+
+  async requestRenewal(token: string): Promise<{ requested: boolean }> {
+    const { data } = await apiClient.post<ApiResponse<{ requested: boolean }>>(
+      `/invoices/public/${encodeURIComponent(token)}/request-renewal`, {}
+    );
+    return data.data;
+  },
+
+  async reissue(id: string, expiresIn: InvoiceExpiry): Promise<PublishedInvoice> {
+    const { data } = await apiClient.post<ApiResponse<PublishedInvoice>>(
+      `/invoices/${encodeURIComponent(id)}/reissue`, { expiresIn }
+    );
+    return data.data;
   },
 
   // ==================== PAYPAL WALLET CHECKOUT ====================

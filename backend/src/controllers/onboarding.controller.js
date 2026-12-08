@@ -8,10 +8,6 @@ import asyncHandler from "../utils/asyncHandler.js";
 import { questions } from "../config/questions.js";
 
 import {
-    sendSlackNotification
-} from "../services/slack.service.js";
-
-import {
     notifyNewLead,
     notifySupportRequest
 } from "../services/slack.service.js";
@@ -288,37 +284,11 @@ export const selectSupportMode = asyncHandler(
         // Send only when the first mode selection succeeds.
 
         if (updated.count === 1) {
-
-            const modeLabels = {
-
-                VOICE: "Voice Assistance",
-
-                SCREEN_SHARE: "Screen Sharing",
-
-                REMOTE_ACCESS: "Remote Assistance"
-
-            };
-
-            notifySlack(
-                [
-                    ":rotating_light: *New Technical Support Request*",
-                    "",
-                    `*Customer ID:* ${session.customer.customerNumber}`,
-                    `*Session ID:* ${session.id}`,
-                    `*Service:* ${session.category}`,
-                    `*Assistance Mode:* ${modeLabels[session.mode] || session.mode}`,
-                    `*Status:* ${session.status === "PENDING"
-                        ? "Awaiting Admin Assignment"
-                        : session.status}`,
-                    `*Time:* ${new Date().toISOString()}`,
-                    "",
-                    session.status === "PENDING"
-                        ? "*Action Required:* Open the ERP Admin Dashboard and assign an available employee."
-                        : "Check the ERP Admin Dashboard for the current assignment.",
-                    "",
-                    "_Lin & S ERP — Support Operations_"
-                ].join("\n")
-            );
+            void notifySupportRequest(session).catch(() => {
+                console.error(
+                    "[Slack] Support request notification failed."
+                );
+            });
 
         }
 

@@ -27,10 +27,9 @@ const channels = [
 const card = 'min-w-0 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6';
 const pill = 'rounded-full border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 aria-pressed:border-indigo-500 aria-pressed:bg-indigo-50';
 
-export function SupportAnalyticsCharts({ queue, sessions, onInspect }: { queue: DashboardSessionItem[]; sessions: DashboardSessionItem[]; onInspect: (id: string) => void }) {
+export function SupportAnalyticsCharts({ queue, sessions }: { queue: DashboardSessionItem[]; sessions: DashboardSessionItem[] }) {
   const [status, setStatus] = useState('');
   const [channel, setChannel] = useState('');
-  const [limit, setLimit] = useState(5);
   const records = [...new Map([...queue, ...sessions].map((record) => [record.id, record])).values()];
   const channelOf = (record: DashboardSessionItem) =>
     channels.some((entry) => entry.key === record.mode) ? record.mode : 'OTHER';
@@ -59,16 +58,13 @@ export function SupportAnalyticsCharts({ queue, sessions, onInspect }: { queue: 
   const bars = channels.map((entry) => ({
     ...entry, count: records.filter((r) => channelOf(r) === entry.key && (!status || r.status === status)).length,
   }));
-  const visible = records.filter((r) => (!status || r.status === status) && (!channel || channelOf(r) === channel));
 
   function selectStatus(key: string) {
     setStatus((current) => current === key ? '' : key);
-    setLimit(5);
   }
 
   function selectChannel(key: string) {
     setChannel((current) => current === key ? '' : key);
-    setLimit(5);
   }
 
   return (
@@ -78,7 +74,7 @@ export function SupportAnalyticsCharts({ queue, sessions, onInspect }: { queue: 
           <h2 className="text-xl font-bold tracking-tight !text-white">Support analytics</h2>
           <p className="mt-1 text-sm text-indigo-100">Select a status or channel to explore its cases.</p>
         </div>
-        {(status || channel) && <button type="button" onClick={() => { setStatus(''); setChannel(''); setLimit(5); }}
+        {(status || channel) && <button type="button" onClick={() => { setStatus(''); setChannel(''); }}
           className="rounded-full bg-white px-4 py-2 text-xs font-semibold text-indigo-800">Clear filters</button>}
       </header>
       <div className="grid gap-4 xl:grid-cols-2">
@@ -128,20 +124,6 @@ export function SupportAnalyticsCharts({ queue, sessions, onInspect }: { queue: 
           </div>
         </article>
       </div>
-      <article className={card}>
-        <h3 aria-live="polite" className="font-semibold text-slate-950">Matching cases <span className="text-indigo-700">{visible.length}</span></h3>
-        {!visible.length && <p className="mt-3 text-sm text-slate-600">No matching cases.</p>}
-        <ul className="mt-2 divide-y divide-slate-100">
-          {visible.slice(0, limit).map((record) => (
-            <li key={record.id} className="flex flex-wrap items-center justify-between gap-2 py-3 text-sm">
-              <div><button type="button" className="text-left font-medium text-indigo-700 hover:underline" onClick={() => onInspect(record.id)}>{record.issue || record.category || 'Support case'}</button>
-                <p className="text-xs text-slate-500">{record.customer?.customerNumber ? 'Customer #' + record.customer.customerNumber : 'Case ' + record.id.slice(0, 8)}</p></div>
-              <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-medium text-slate-700">{statuses.find((entry) => entry.key === record.status)?.label ?? record.status}</span>
-            </li>
-          ))}
-        </ul>
-        {visible.length > limit && <button type="button" onClick={() => setLimit((count) => count + 10)} className="mt-3 text-sm font-semibold text-indigo-700 hover:underline">Show more cases</button>}
-      </article>
     </section>
   );
 }

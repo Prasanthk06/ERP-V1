@@ -24,7 +24,18 @@ export const errorHandler = (err, req, res, next) => {
   }
 
   if (statusCode >= 500) {
-    console.error(err.name, err.code || "SERVER_ERROR");
+    // Keep the client response generic, but preserve Prisma's validation
+    // details in development logs so failing queries can be diagnosed.
+    if (process.env.NODE_ENV === "development") {
+      console.error("[BACKEND ERROR]", {
+        name: err.name,
+        code: err.code || "SERVER_ERROR",
+        message: err.message,
+        stack: err.stack
+      });
+    } else {
+      console.error("[BACKEND ERROR]", err.name, err.code || "SERVER_ERROR");
+    }
     message = "Internal server error";
   }
 
@@ -32,11 +43,4 @@ export const errorHandler = (err, req, res, next) => {
     success: false,
     message
   });
-
-  console.error("[BACKEND ERROR]", {
-    name: err.name,
-    message: err.message,
-    code: err.code,
-    stack: err.stack
-});
 };

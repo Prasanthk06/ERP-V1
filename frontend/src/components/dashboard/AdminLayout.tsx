@@ -32,7 +32,6 @@ import {
 import { useAppStore } from '@/store/useAppStore';
 import { cn } from '@/utils/cn';
 import { formatDateTime } from '@/utils/formatters';
-import { usePresence } from 'motion/react';
 
 interface SidebarLinkItem {
   to: string;
@@ -62,7 +61,7 @@ const SIDEBAR_LINKS: SidebarLinkItem[] = [
     label: 'Employees',
     icon: UsersRound,
     visible: true,
-    allowedRoles: ['ADMIN'],
+    allowedRoles: ['ADMIN', 'SUPER_TECHNICIAN'],
   },
   {
     to: '/admin/orders',
@@ -83,7 +82,7 @@ const SIDEBAR_LINKS: SidebarLinkItem[] = [
     label: 'Settings',
     icon: Settings,
     visible: true,
-    allowedRoles: ['ADMIN'],
+    allowedRoles: ['ADMIN', 'SUPER_TECHNICIAN'],
   },
 ];
 
@@ -133,6 +132,12 @@ export const AdminLayout: React.FC = () => {
     (item) => item.visible && item.allowedRoles.includes(userRole)
   ).map((item) => {
     if (item.label === 'Support Dashboard') return { ...item, to: portalHome };
+    if (userRole === 'SUPER_TECHNICIAN' && item.label === 'Employees') {
+      return { ...item, to: '/super-tech/employees' };
+    }
+    if (userRole === 'SUPER_TECHNICIAN' && item.label === 'Settings') {
+      return { ...item, to: '/super-tech/settings' };
+    }
     if (item.label === 'Customers') {
       return { ...item, to: customersPath, label: userRole === 'AGENT' ? 'Customer Management' : item.label };
     }

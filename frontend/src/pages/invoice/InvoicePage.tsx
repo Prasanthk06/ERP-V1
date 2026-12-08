@@ -12,11 +12,9 @@ import {
   Ban,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
-  Copy,
   CreditCard,
-  Printer,
+  Download,
   Loader2,
   Mail,
   RefreshCw,
@@ -26,6 +24,7 @@ import {
 
 import { toast } from 'sonner';
 import { BrandLogo } from '@/components/common/BrandLogo';
+import { PayPalBrandLogo } from '@/components/checkout/PaymentBrandLogos';
 import { siteConfig } from '@/config/site.config';
 import { invoiceService } from '@/services/invoice.service';
 
@@ -351,9 +350,6 @@ export const InvoicePage: React.FC = () => {
 
   const [error, setError] =
     useState<string | null>(null);
-
-  const [actionsOpen, setActionsOpen] =
-    useState(false);
 
   const [paymentError, setPaymentError] =
     useState<string | null>(null);
@@ -959,24 +955,6 @@ export const InvoicePage: React.FC = () => {
     { num: 3, label: statusMeta.terminalLabel },
   ] as const;
 
-  const handleCopyInvoiceNumber = async () => {
-    setActionsOpen(false);
-
-    try {
-      await navigator.clipboard.writeText(
-        invoice.invoiceNumber
-      );
-
-      toast.success(
-        `Copied ${invoice.invoiceNumber}`
-      );
-    } catch {
-      toast.info(
-        `Invoice: ${invoice.invoiceNumber}`
-      );
-    }
-  };
-
   const renderStatusIcon = () => {
     switch (invoice.status) {
       case 'PAID':
@@ -1014,16 +992,105 @@ export const InvoicePage: React.FC = () => {
     }
   };
 
+  if (isPaid) {
+    const paidDate = invoice.paidAt
+      ? new Date(invoice.paidAt).toLocaleString('en-US', {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit',
+          hour: 'numeric',
+          minute: '2-digit',
+        })
+      : issuedDate;
+
+    return (
+      <div className="invoice-page-shell min-h-screen bg-[#F3F6FA] px-4 py-8 sm:px-6 lg:px-10 print:bg-white print:p-0">
+        <main className="invoice-print-document mx-auto w-full max-w-4xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_24px_70px_-32px_rgba(11,27,53,0.32)] print:max-w-none print:rounded-none print:border-0 print:shadow-none">
+          <header className="flex flex-wrap items-start justify-between gap-6 bg-[#123B70] px-7 py-7 text-white sm:px-10">
+            <div className="space-y-4">
+              <BrandLogo variant="light" compact />
+              <p className="text-xs font-bold uppercase tracking-[0.2em] text-blue-100">Payment receipt</p>
+              <h1 className="max-w-xl break-all font-mono text-base font-bold sm:text-lg">{invoice.invoiceNumber}</h1>
+            </div>
+            <div className="min-w-[150px] rounded-xl border border-white/20 bg-white/10 px-5 py-4 text-right">
+              <p className="text-xs text-blue-100">Amount received</p>
+              <p className="mt-1 font-display text-2xl font-bold tabular-nums">{money(invoice.totalAmount)}</p>
+            </div>
+          </header>
+
+          <section className="border-b border-emerald-200 bg-emerald-50 px-7 py-5 text-emerald-900 sm:px-10">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
+              <div>
+                <h2 className="text-base font-bold">Payment completed successfully</h2>
+                <p className="mt-1 text-sm">Thank you for choosing Lin &amp; S Corporation.</p>
+              </div>
+            </div>
+          </section>
+
+          <div className="space-y-8 px-7 py-7 sm:px-10 sm:py-9">
+            <section className="grid gap-6 sm:grid-cols-2">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Customer</p>
+                <p className="mt-2 text-lg font-bold text-[#172B4D]">{customerName}</p>
+                {customer?.email && <p className="mt-1 break-all text-sm text-slate-600">{customer.email}</p>}
+                {customer?.phone && <p className="mt-1 text-sm text-slate-600">{customer.phone}</p>}
+                <p className="mt-1 text-sm text-slate-600">Customer ID: {customerNumber}</p>
+              </div>
+              <div className="sm:text-right">
+                <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Payment details</p>
+                <p className="mt-2 text-sm font-semibold text-[#172B4D]">{siteConfig.companyName}</p>
+                <p className="mt-1 text-sm text-slate-600">{category}</p>
+                <p className="mt-1 text-sm text-slate-600">Paid {paidDate}</p>
+                <p className="mt-1 text-sm text-slate-600">Billing country: {billingCountry}</p>
+                <p className="mt-1 text-sm text-slate-600">Payment method: PayPal</p>
+              </div>
+            </section>
+
+            <section className="rounded-xl border border-slate-200 bg-slate-50 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">Receipt reference</p>
+                  <p className="mt-1 break-all font-mono text-sm font-semibold text-[#172B4D]">{invoice.invoiceNumber}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-xs text-slate-500">Status</p>
+                  <p className="mt-1 inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-xs font-bold text-emerald-800">Paid</p>
+                </div>
+              </div>
+            </section>
+
+            <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5 text-xs text-slate-500">
+              <span>{siteConfig.contact.email}</span>
+              <span>Please retain this receipt for your records.</span>
+            </footer>
+          </div>
+        </main>
+
+        <div className="print:hidden mx-auto mt-5 flex max-w-4xl justify-end">
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-2 rounded-lg bg-[#123B70] px-5 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#0B2F5C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#2563EB] focus-visible:ring-offset-2"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Download Receipt
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // ==================== INTERFACE ====================
 
   return (
-    <div className="min-h-screen bg-[#D5D9E0]/65 px-4 py-8 sm:px-6 lg:px-8 print:bg-white print:p-0">
+    <div className="invoice-page-shell min-h-screen bg-slate-100 px-4 py-8 sm:px-6 lg:px-10 print:bg-white print:p-0">
 
-      <div className="mx-auto grid max-w-container gap-6 lg:grid-cols-12 lg:items-start">
+      <div className={cn('invoice-page-grid mx-auto grid w-full max-w-[1600px] gap-7 print:block', !isPaid && 'xl:grid-cols-[minmax(0,1fr)_400px] xl:items-start')}>
 
         {/* LEFT COLUMN */}
 
-        <div className="space-y-5 lg:col-span-8 print:col-span-12">
+        <div className="invoice-page-content space-y-5 print:space-y-0">
 
           {/* INVOICE LIFECYCLE */}
 
@@ -1097,176 +1164,81 @@ export const InvoicePage: React.FC = () => {
               })}
             </nav>
 
-            {/* ACTIONS */}
-
-            <div className="relative">
-
+            {isPaid && (
               <button
                 type="button"
-                onClick={() =>
-                  setActionsOpen(previous => !previous)
-                }
-                aria-expanded={actionsOpen}
-                className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300 bg-gradient-to-b from-white to-slate-100 px-3.5 py-1.5 text-xs font-semibold text-[#1D4ED8] shadow-sm"
+                onClick={() => window.print()}
+                className="inline-flex items-center gap-2 rounded-lg bg-[#123B70] px-4 py-2 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#0B2F5C]"
               >
-
-                Actions
-
-                <ChevronDown className="h-3.5 w-3.5" />
-
+                <Download className="h-4 w-4" aria-hidden="true" />
+                Download Invoice
               </button>
-
-              {actionsOpen && (
-                <div
-                  role="menu"
-                  className="absolute right-0 z-20 mt-1.5 w-52 rounded-sm border border-slate-300 bg-white py-1 shadow-elevated"
-                >
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActionsOpen(false);
-                      window.print();
-                    }}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50"
-                  >
-                    <Printer className="h-3.5 w-3.5" />
-                    Print / Save as PDF
-                  </button>
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={handleCopyInvoiceNumber}
-                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50"
-                  >
-                    <Copy className="h-3.5 w-3.5" />
-                    Copy Invoice Number
-                  </button>
-
-                </div>
-              )}
-
-            </div>
+            )}
 
           </div>
 
+          {isPaid && (
+            <section className="print:hidden flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-5 py-4 text-emerald-900">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" aria-hidden="true" />
+              <div>
+                <h2 className="text-sm font-bold">Payment completed successfully</h2>
+                <p className="mt-1 text-sm">Thank you for choosing Lin &amp; S Corporation.</p>
+              </div>
+            </section>
+          )}
+
           {/* FORMAL INVOICE DOCUMENT */}
 
-          <main className="border border-slate-300 bg-white p-7 shadow-[0_10px_28px_-10px_rgba(11,27,53,0.18)] sm:p-10 print:border-0 print:p-0 print:shadow-none">
+          <main className="invoice-print-document relative overflow-hidden rounded-[28px] border border-slate-200 bg-white p-7 shadow-[0_24px_70px_-32px_rgba(11,27,53,0.32)] sm:p-10 lg:p-14 print:rounded-none print:border-0 print:p-0 print:shadow-none">
 
-            {/* COMPANY HEADER */}
-
-            <div className="flex flex-col justify-between gap-6 border-b border-slate-300 pb-7 sm:flex-row sm:items-start">
-
-              <div>
-
-                <BrandLogo />
-
-                <p className="mt-3 text-xs text-slate-500">
-                  Printer · Server · Wi-Fi Support
-                </p>
-
+            <header className="-mx-7 -mt-7 mb-7 flex flex-col justify-between gap-5 bg-[#123B70] px-7 py-6 text-white sm:-mx-10 sm:-mt-10 sm:px-10 lg:-mx-14 lg:-mt-14 lg:px-14 print:mx-0 print:mt-0 print:mb-3 print:px-4 print:py-3">
+              <div className="flex flex-wrap items-center justify-between gap-5">
+                <div className="space-y-3">
+                  <BrandLogo variant="light" compact />
+                  <p className="font-display text-3xl font-extrabold uppercase tracking-[0.16em] text-white sm:text-4xl print:text-sm">Invoice</p>
+                </div>
+                <div className="max-w-[65%] text-right">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-blue-100">Invoice number</p>
+                  <h1 className="mt-1 break-all font-mono text-sm font-bold leading-snug text-white sm:text-base print:text-[10px]">{invoice.invoiceNumber}</h1>
+                  <div className="mt-2 flex flex-wrap justify-end gap-x-4 gap-y-1 text-xs text-blue-100 print:mt-1 print:text-[8px]">
+                    <span>{issuedDate}</span>
+                    <span>{invoice.currency}</span>
+                    <span className={isPaid ? 'font-bold text-emerald-200' : 'font-semibold text-white'}>{statusMeta.pillLabel}</span>
+                  </div>
+                  {isPaid && invoice.paidAt && <p className="mt-1 text-[10px] text-emerald-200 print:text-[8px]">Paid {new Date(invoice.paidAt).toLocaleDateString('en-GB')}</p>}
+                </div>
               </div>
+            </header>
 
-              <div className="text-left text-xs leading-relaxed text-slate-700 sm:text-right">
-
-                <p className="font-display text-sm font-bold text-navy-900">
-                  {siteConfig.companyName}
-                </p>
-
-                <p>{siteConfig.contact.addressLine1}</p>
-                <p>{siteConfig.contact.addressLine2}</p>
-                <p>{siteConfig.contact.email}</p>
-
-                <p className="mt-2 font-medium text-slate-600">
-                  Tax / Registry ID: Pending Sign-Off
-                </p>
-
-              </div>
-
-            </div>
-
-            {/* CUSTOMER DETAILS */}
-
-            <div className="mt-7 flex flex-col justify-between gap-6 sm:flex-row sm:items-start">
-
-              <div className="text-xs leading-relaxed text-slate-700 sm:pl-6">
-
-                <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-slate-400">
-                  Billed To
-                </p>
-
-                <h2 className="mt-1 font-display text-sm font-bold text-navy-900">
-                  {customerName}
-                </h2>
-
-                <p className="mt-0.5 text-slate-600">
-                  Customer ID:{' '}
-                  {customerNumber}
-                </p>
-
-                <p className="mt-0.5 text-slate-600">
-                  Category: {category}
-                </p>
-
-                <p className="mt-0.5 text-slate-600">
-                  Billing Country: {billingCountry}
-                </p>
-
-              </div>
-
-              <div className="text-left sm:text-right">
-
-                <h1 className="font-display text-xl font-normal tracking-tight text-navy-900 sm:text-2xl">
-                  INVOICE{' '}
-                  <span className="break-all font-bold">
-                    {invoice.invoiceNumber}
-                  </span>
-                </h1>
-
-                <p className="mt-1.5 text-sm font-medium text-navy-900">
-                  {issuedDate}
-                </p>
-
-                <p className="mt-0.5 text-xs text-slate-600">
-                  Currency: {invoice.currency}
-                </p>
-
-                <p
-                  className={cn(
-                    'mt-0.5 text-xs font-semibold',
-                    isPaid
-                      ? 'text-emerald-700'
-                      : 'text-navy-900'
-                  )}
-                >
-                  {statusMeta.pillLabel}
-                </p>
-
-                {isPaid && invoice.paidAt && (
-                  <p className="mt-1 text-xs text-emerald-700">
-                    Paid on:{' '}
-                    {new Date(
-                      invoice.paidAt
-                    ).toLocaleDateString('en-GB')}
-                  </p>
-                )}
-
-              </div>
-
+            <div className="grid gap-6 border-b border-slate-200 pb-6 sm:grid-cols-2 print:gap-4 print:pb-3">
+              <section className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-800 print:text-[8px]">Bill to</p>
+                <h2 className="mt-2 font-display text-xl font-bold text-[#172B4D] print:mt-1 print:text-sm">{customerName}</h2>
+                {customer?.email && <p className="mt-1 break-all text-sm text-slate-600 print:text-[9px]">{customer.email}</p>}
+                {customer?.phone && <p className="mt-1 text-sm text-slate-600 print:text-[9px]">{customer.phone}</p>}
+                <p className="mt-1 text-sm text-slate-600 print:text-[9px]">Customer ID: <span className="font-semibold text-slate-800">{customerNumber}</span></p>
+                <p className="mt-1 text-sm text-slate-600 print:text-[9px]">Billing country: {billingCountry}</p>
+                <p className="mt-1 text-sm text-slate-600 print:text-[9px]">Service: {category}</p>
+              </section>
+              <section className="min-w-0 sm:text-right">
+                <p className="text-xs font-bold uppercase tracking-[0.18em] text-blue-800 print:text-[8px]">From</p>
+                <h2 className="mt-2 font-display text-lg font-bold text-[#172B4D] print:mt-1 print:text-sm">{siteConfig.companyName}</h2>
+                <p className="mt-1 text-sm leading-relaxed text-slate-600 print:text-[9px]">{siteConfig.contact.addressLine1}</p>
+                <p className="text-sm leading-relaxed text-slate-600 print:text-[9px]">{siteConfig.contact.addressLine2}</p>
+                <p className="break-all text-sm text-slate-600 print:text-[9px]">{siteConfig.contact.email}</p>
+                <p className="mt-1 text-xs text-slate-500 print:text-[8px]">Tax / Registry ID: Pending Sign-Off</p>
+              </section>
             </div>
 
             {/* TECHNICAL DIAGNOSIS */}
 
-            <section className="mt-7 rounded-sm border border-slate-200 bg-slate-50/80 p-4">
+            <section className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 sm:p-5 print:mt-3 print:rounded-lg print:p-2">
 
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <p className="text-xs font-bold uppercase tracking-[0.16em] text-slate-500">
                 Technical Diagnosis
               </p>
 
-              <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 sm:text-sm">
+              <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700 sm:text-base print:mt-1 print:text-[9px] print:leading-3">
                 {diagnosis}
               </p>
 
@@ -1274,29 +1246,17 @@ export const InvoicePage: React.FC = () => {
 
             {/* INVOICE ITEMS */}
 
-            <div className="mt-8 overflow-x-auto">
+            <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200 print:mt-3 print:rounded-md">
 
-              <table className="min-w-full border-collapse text-xs">
+              <table className="min-w-full border-collapse text-sm print:text-[9px]">
 
                 <thead>
 
-                  <tr className="border-b border-slate-400 text-navy-900">
-
-                    <th className="py-2 pr-3 text-left font-bold">
-                      Qty
-                    </th>
-
-                    <th className="px-3 py-2 text-left font-bold">
-                      Details
-                    </th>
-
-                    <th className="px-3 py-2 text-right font-bold">
-                      Rate ({invoice.currency})
-                    </th>
-
-                    <th className="py-2 pl-3 text-right font-bold">
-                      Amount ({invoice.currency})
-                    </th>
+                  <tr className="border-b border-blue-900 bg-[#164A85] text-white">
+                    <th className="px-3 py-2 text-left font-bold print:py-1">Description</th>
+                    <th className="px-3 py-2 text-center font-bold print:py-1">Qty</th>
+                    <th className="px-3 py-2 text-right font-bold print:py-1">Price ({invoice.currency})</th>
+                    <th className="px-3 py-2 text-right font-bold print:py-1">Total ({invoice.currency})</th>
 
                   </tr>
 
@@ -1307,22 +1267,22 @@ export const InvoicePage: React.FC = () => {
                   {invoice.items.map((item, index) => (
                     <tr
                       key={index}
-                      className="bg-slate-100/80 text-slate-800"
+                      className="bg-white text-slate-800 even:bg-slate-50/80"
                     >
 
-                      <td className="whitespace-nowrap py-2.5 pr-3">
-                        {item.quantity}
-                      </td>
-
-                      <td className="px-3 py-2.5 font-medium text-navy-900">
+                      <td className="px-3 py-4 font-semibold text-navy-900 print:py-1.5">
                         {item.description}
                       </td>
 
-                      <td className="px-3 py-2.5 text-right">
+                      <td className="whitespace-nowrap px-3 py-4 text-center font-medium print:py-1.5">
+                        {item.quantity}
+                      </td>
+
+                      <td className="px-3 py-4 text-right print:py-1.5">
                         {decimalAmount(item.unitPrice)}
                       </td>
 
-                      <td className="py-2.5 pl-3 text-right font-medium">
+                      <td className="px-3 py-4 text-right font-semibold print:py-1.5">
                         {decimalAmount(item.amount)}
                       </td>
 
@@ -1333,11 +1293,11 @@ export const InvoicePage: React.FC = () => {
 
                     <td colSpan={2} />
 
-                    <td className="px-3 py-2 text-right font-medium text-slate-600">
+                    <td className="px-3 py-2 text-right font-medium text-slate-600 print:py-1">
                       Subtotal
                     </td>
 
-                    <td className="py-2 pl-3 text-right font-medium text-navy-900">
+                    <td className="px-3 py-2 text-right font-medium text-navy-900 print:py-1">
                       {money(invoice.subtotal)}
                     </td>
 
@@ -1347,11 +1307,11 @@ export const InvoicePage: React.FC = () => {
 
                     <td colSpan={2} />
 
-                    <td className="px-3 py-2 text-right font-medium text-slate-600">
+                    <td className="px-3 py-2 text-right font-medium text-slate-600 print:py-1">
                       Tax
                     </td>
 
-                    <td className="py-2 pl-3 text-right font-medium text-navy-900">
+                    <td className="px-3 py-2 text-right font-medium text-navy-900 print:py-1">
                       {money(invoice.taxAmount)}
                     </td>
 
@@ -1361,27 +1321,27 @@ export const InvoicePage: React.FC = () => {
 
                     <td colSpan={2} />
 
-                    <td className="px-3 py-2 text-right font-medium text-slate-600">
+                    <td className="px-3 py-2 text-right font-medium text-slate-600 print:py-1">
                       Discount
                     </td>
 
-                    <td className="py-2 pl-3 text-right font-medium text-navy-900">
+                    <td className="px-3 py-2 text-right font-medium text-navy-900 print:py-1">
                       −{money(invoice.discount)}
                     </td>
 
                   </tr>
 
-                  <tr className="border-y border-slate-400 text-navy-900">
+                  <tr className="border-y border-blue-200 bg-[#EAF2FC] text-navy-900">
 
                     <td colSpan={2} />
 
-                    <td className="px-3 py-2.5 text-right font-bold">
+                    <td className="px-3 py-4 text-right font-bold print:py-1.5">
                       {isPaid
                         ? 'Total Paid'
                         : 'Total Payable'}
                     </td>
 
-                    <td className="py-2.5 pl-3 text-right font-bold">
+                    <td className="px-3 py-4 text-right font-display text-base font-bold print:py-1.5 print:text-[10px]">
                       {money(invoice.totalAmount)}
                     </td>
 
@@ -1396,107 +1356,22 @@ export const InvoicePage: React.FC = () => {
             {/* ADDITIONAL NOTES */}
 
             {invoice.notes && (
-              <section className="mt-7 border-t border-slate-200 pt-4">
+              <section className="mt-7 border-t border-slate-200 pt-4 print:mt-3 print:pt-2">
 
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
                   Additional Notes
                 </p>
 
-                <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 sm:text-sm">
+                <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 sm:text-sm print:mt-1 print:text-[9px] print:leading-3">
                   {invoice.notes}
                 </p>
 
               </section>
             )}
 
-            {/* PAYMENT DETAILS */}
-
-            <div className="mt-10 grid gap-8 border-t border-slate-200 pt-7 sm:grid-cols-2">
-
-              <div>
-
-                <h2 className="font-display text-lg font-bold text-navy-900">
-                  Payment Details
-                </h2>
-
-                <div className="mt-2.5 space-y-1 text-xs leading-relaxed text-slate-700">
-
-                  <p className="font-medium text-navy-900">
-                    PayPal / Online Invoice Settlement
-                  </p>
-
-                  <p>
-                    <strong>Invoice Reference:</strong>{' '}
-                    <span className="font-mono">
-                      {invoice.invoiceNumber}
-                    </span>
-                  </p>
-
-                  <p>
-                    <strong>Customer Number:</strong>{' '}
-                    <span className="font-mono">
-                      {customerNumber}
-                    </span>
-                  </p>
-
-                  <p>
-                    <strong>Payment Status:</strong>{' '}
-                    {statusMeta.pillLabel}
-                  </p>
-
-                </div>
-
-              </div>
-
-              <div>
-
-                <h2 className="font-display text-lg font-bold text-navy-900">
-                  Other Information
-                </h2>
-
-                <div className="mt-2.5 space-y-1 text-xs leading-relaxed text-slate-700">
-
-                  <p>
-                    <strong>Company Registration Number:</strong>{' '}
-                    Pending Sign-Off
-                  </p>
-
-                  <p>
-                    <strong>Support Discipline:</strong>{' '}
-                    {category}
-                  </p>
-
-                </div>
-
-              </div>
-
-            </div>
-
-            {/* PAID CONFIRMATION */}
-
-            {isPaid && (
-              <div className="mt-7 flex items-center gap-3 rounded-sm border border-emerald-200 bg-emerald-50 p-4 text-emerald-700">
-
-                <CheckCircle2 className="h-6 w-6 shrink-0" />
-
-                <div>
-
-                  <p className="text-sm font-bold">
-                    Payment Completed
-                  </p>
-
-                  <p className="text-xs">
-                    Your payment has been verified successfully.
-                  </p>
-
-                </div>
-
-              </div>
-            )}
-
             {/* FOOTER */}
 
-            <footer className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5 text-xs text-slate-500">
+            <footer className="mt-8 flex flex-wrap items-center justify-between gap-4 border-t border-slate-200 pt-5 text-xs text-slate-500 print:mt-3 print:gap-2 print:pt-2 print:text-[8px]">
 
               <span className="inline-flex items-center gap-2 font-semibold text-navy-900">
 
@@ -1510,7 +1385,7 @@ export const InvoicePage: React.FC = () => {
 
                 <Receipt className="h-4 w-4 text-slate-400" />
 
-                Thank you for choosing Lin &amp; S Corporation.
+                {isPaid ? 'Please retain this invoice for your records.' : 'Thank you for choosing Lin & S Corporation.'}
 
               </span>
 
@@ -1522,11 +1397,11 @@ export const InvoicePage: React.FC = () => {
 
         {/* RIGHT COLUMN */}
 
-        <aside className="space-y-5 lg:col-span-4 print:hidden">
+        <aside className={cn('space-y-5 xl:sticky xl:top-6 print:hidden', isPaid && 'hidden')}>
 
           {/* INVOICE SUMMARY */}
 
-          <div className="rounded-md border border-slate-300 bg-[#ECEFF4] p-5 shadow-subtle">
+          <div className="rounded-3xl border border-slate-200 bg-white/90 p-6 shadow-[0_18px_50px_-30px_rgba(11,27,53,0.35)] backdrop-blur">
 
             <p className="text-xs font-medium text-slate-600">
               {isPaid ? 'Total paid' : 'Total value'}
@@ -1586,37 +1461,20 @@ export const InvoicePage: React.FC = () => {
 
               </div>
 
-              <div>
-
-                <dt className="text-slate-600">
-                  Online Document
-                </dt>
-
-                <dd className="mt-1">
-
-                  <button
-                    type="button"
-                    onClick={() => window.print()}
-                    className="inline-flex items-center gap-1 font-semibold text-[#1D4ED8] hover:underline"
-                  >
-                    Print / Save as PDF
-                  </button>
-
-                </dd>
-
-              </div>
-
             </dl>
 
           </div>
 
           {/* PAYPAL PAYMENT PANEL */}
 
-          <div className="rounded-md border border-slate-300 bg-white p-5 shadow-card">
+          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-[0_18px_50px_-30px_rgba(11,27,53,0.35)]">
 
-            <h2 className="font-display text-sm font-bold text-navy-900">
-              Secure Payment
-            </h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-display text-lg font-bold text-navy-900">
+                Secure Payment
+              </h2>
+              <PayPalBrandLogo />
+            </div>
 
             <div
               role="status"
@@ -1668,9 +1526,9 @@ export const InvoicePage: React.FC = () => {
 
                   <CheckCircle2 className="mx-auto h-7 w-7" />
 
-                  <p className="text-sm font-bold">
-                    Payment Completed
-                  </p>
+                  <p className="text-sm font-bold">Payment completed successfully</p>
+
+                  <p className="text-xs">Thank you for choosing Lin &amp; S Corporation.</p>
 
                   {invoice.paidAt && (
                     <p className="text-xs">
@@ -1862,20 +1720,6 @@ export const InvoicePage: React.FC = () => {
                 </>
 
               )}
-
-              {/* PRINT INVOICE */}
-
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="flex w-full items-center justify-center gap-2 rounded-sm border border-slate-300 bg-white p-3 text-xs font-medium text-navy-900 transition-colors hover:border-navy-900"
-              >
-
-                <Printer className="h-4 w-4" />
-
-                Print / Save as PDF
-
-              </button>
 
             </div>
 

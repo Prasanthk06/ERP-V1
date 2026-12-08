@@ -110,16 +110,18 @@ export const InvoiceBuilder: React.FC<
 
 
   const [notes, setNotes] = useState('');
-  const [validity, setValidity] = useState('');
-  const [validityUnit, setValidityUnit] = useState<'minutes' | 'hours' | 'days'>('minutes');
+  const [validity, setValidity] = useState('30');
+  const [validityUnit, setValidityUnit] = useState<'minutes' | 'hours' | 'days'>('days');
   const maxValidity = { minutes: 43200, hours: 720, days: 30 }[validityUnit];
   const paymentValidityMinutes = Number(validity) * ({ minutes: 1, hours: 60, days: 1440 }[validityUnit]);
   const validTimer = /^\d+$/.test(validity) && Number.isSafeInteger(paymentValidityMinutes) && paymentValidityMinutes >= 1 && paymentValidityMinutes <= 43200;
 
   function restoreValidity(minutes?: number) {
     if (minutes == null || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > 43200) {
-      setValidity('');
-      setValidityUnit('minutes');
+      // Start new invoices with a valid, explicit payment-link lifetime.
+      // Staff can still choose a shorter period before publishing.
+      setValidity('30');
+      setValidityUnit('days');
       return;
     }
     const value = minutes;

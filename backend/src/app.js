@@ -17,6 +17,7 @@ import onboardingRoutes from "./routes/onboarding.route.js";
 //import supportRoutes from "./routes/support.route.js";
 import agentRoutes from "./routes/agent.route.js";
 import adminRoutes from "./routes/admin.route.js";
+import superTechRoutes from "./routes/super-tech.route.js";
 import invoiceRoutes from "./routes/invoice.route.js";
 
 // ==================== ERROR MIDDLEWARE ====================
@@ -163,6 +164,7 @@ app.use("/api/agent", supportLimiter, agentRoutes);
 // ==================== ADMIN DISPATCH & PORTAL ====================
 
 app.use("/api/admin", apiLimiter, adminRoutes);
+app.use("/api/super-tech", apiLimiter, superTechRoutes);
 
 // ==================== INVOICE MANAGEMENT =================
 

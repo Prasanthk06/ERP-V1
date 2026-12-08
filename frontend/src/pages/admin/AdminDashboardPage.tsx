@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -14,6 +15,7 @@ import {
   RefreshCw,
   UserPlus,
   Users,
+  Wrench,
   X,
   XCircle,
 } from 'lucide-react';
@@ -178,6 +180,9 @@ const superTechOptions = roster.filter(
 );
 
   const activeSessions = sessions.filter((session) => session.status === 'ACTIVE');
+  const activeSuperTechAssignments = activeSessions.filter(
+    (session) => Boolean(session.superTechnician?.id)
+  );
   const closedSessions = sessions.filter((session) => session.status === 'CLOSED');
   const metrics = isAdmin ? adminQuery.data?.metrics : employeeMetricsQuery.data;
   const completedProjects = metrics?.completedProjects;
@@ -481,19 +486,6 @@ const errorMessage = isAdmin
         },
   ];
 
-  const lastSyncTime = isAdmin
-  ? adminQuery.dataUpdatedAt || 0
-  : sessionsQuery.dataUpdatedAt || 0;
-
-  const lastSyncLabel =
-    lastSyncTime > 0
-      ? new Date(lastSyncTime).toLocaleTimeString([], {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        })
-      : 'Syncing...';
-
   const portalTitle = isAdmin
     ? 'Admin Dispatch & Operations Dashboard'
     : isSuperTech
@@ -526,10 +518,6 @@ const errorMessage = isAdmin
           <div className="hidden items-center gap-1 rounded-full border border-[#E8EDF4] bg-white p-1 text-xs font-medium sm:inline-flex">
             <span className="rounded-full bg-[#EFF4FF] px-3 py-1 font-semibold text-[#2563EB]">
               {isAdmin ? 'Admin Portal' : isSuperTech ? 'Super Tech Portal' : 'Employee Portal'}
-            </span>
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 text-slate-500">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-              Live Sync ({lastSyncLabel})
             </span>
           </div>
         </div>
@@ -633,10 +621,77 @@ const errorMessage = isAdmin
         })}
       </div>
 
+      {!isAdmin && !isSuperTech && (
+        <section className="overflow-hidden rounded-[20px] border border-[#DCE5F0] bg-white shadow-[0_8px_28px_rgba(36,48,75,0.05)]">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-blue-100 bg-blue-50 text-blue-700">
+                <Wrench className="h-5 w-5" aria-hidden="true" />
+              </span>
+              <div>
+                <h2 className="font-display text-base font-bold text-[#0B1B35]">Super technician assigned to your cases</h2>
+                <p className="text-xs text-slate-500">Current specialist assignments for your active customer issues</p>
+              </div>
+            </div>
+            <span className="rounded-full border border-blue-100 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-800">
+              {activeSuperTechAssignments.length} {activeSuperTechAssignments.length === 1 ? 'assignment' : 'assignments'}
+            </span>
+          </div>
+
+          {activeSuperTechAssignments.length === 0 ? (
+            <p className="px-5 py-6 text-sm text-slate-500 sm:px-6">
+              No super technician is assigned to your active cases right now.
+            </p>
+          ) : (
+            <div className="grid gap-3 p-4 sm:grid-cols-2 sm:p-5 xl:grid-cols-3">
+              {activeSuperTechAssignments.map((session) => {
+                const technician = session.superTechnician;
+                if (!technician) return null;
+                const initials = technician.name
+                  .split(/\s+/)
+                  .map((part) => part[0])
+                  .join('')
+                  .slice(0, 2)
+                  .toUpperCase();
+
+                return (
+                  <article key={session.id} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-center gap-3">
+                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#123B70] text-sm font-bold text-white" aria-hidden="true">
+                          {initials}
+                        </span>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-slate-900">{technician.name}</p>
+                          <p className="truncate text-xs text-slate-500">Super Technician</p>
+                        </div>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">
+                        <span className="h-1.5 w-1.5 rounded-full bg-emerald-600" aria-hidden="true" />
+                        Assigned now
+                      </span>
+                    </div>
+                    <div className="mt-4 border-t border-slate-200 pt-3">
+                      <p className="text-xs font-semibold text-slate-800">Customer #{session.customer.customerNumber} · {session.category}</p>
+                      <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-600">{session.issue}</p>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedSession(session)}
+                        className="mt-3 text-xs font-semibold text-blue-700 hover:text-blue-900 hover:underline"
+                      >
+                        Open assigned case
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* REAL-TIME ANALYTICS TELEMETRY */}
-      <SupportAnalyticsCharts queue={queue} sessions={sessions}
-        onInspect={(id) => setSelectedSession([...queue, ...sessions].find((record) => record.id === id) ?? null)} />
+      <SupportAnalyticsCharts queue={queue} sessions={sessions} />
 
       {/* QUEUE & ACTIVE SESSIONS */}
       <div className={`grid gap-6 lg:items-start ${ isAdmin ? 'lg:grid-cols-2' : 'grid-cols-1'}`}>
@@ -1050,7 +1105,7 @@ const errorMessage = isAdmin
       </div>
 
       {/* SELECTED CUSTOMER WORKSPACE — FULL SCREEN OVERLAY */}
-      {selectedSession && (
+      {selectedSession && createPortal(
         <section
           role="dialog"
           aria-modal="true"
@@ -1207,7 +1262,8 @@ const errorMessage = isAdmin
               </div>}
             </div>
           </div>
-        </section>
+        </section>,
+        document.body,
       )}
 
       {/* EDIT CUSTOMER, ISSUE, RESOLUTION & EMPLOYEE ASSIGNMENT MODAL */}

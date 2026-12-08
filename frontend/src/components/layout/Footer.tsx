@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowUpRight, Mail, MapPin, Phone } from 'lucide-react';
+import { Mail, MapPin, Phone } from 'lucide-react';
 import { BrandLogo } from '@/components/common/BrandLogo';
 import { LegalModal } from '@/components/common/LegalModal';
 import { PUBLIC_NAV_ITEMS } from '@/constants/navigation.constants';
@@ -28,20 +28,6 @@ export const Footer: React.FC<FooterProps> = ({
               {siteConfig.companyName} delivers structured corporate advisory, compliant client
               onboarding, and dedicated operational delivery with transparent governance.
             </p>
-            <div className="flex flex-wrap gap-3 pt-1">
-              {siteConfig.socialLinks.map((social) => (
-                <a
-                  key={social.label}
-                  href={social.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-sm border border-navy-700 bg-navy-900 px-3 py-1.5 text-xs font-medium text-slate-200 transition-colors hover:border-slate-500 hover:text-white"
-                >
-                  {social.label}
-                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-              ))}
-            </div>
           </div>
 
           <div className="grid gap-8 sm:grid-cols-3 lg:col-span-8">
@@ -63,11 +49,6 @@ export const Footer: React.FC<FooterProps> = ({
                 <li>
                   <Link to="/about" className="text-slate-400 transition-colors hover:text-white">
                     About Us Page
-                  </Link>
-                </li>
-                <li>
-                  <Link to="/admin/login" className="text-slate-400 transition-colors hover:text-white">
-                    Admin CRM Portal
                   </Link>
                 </li>
               </ul>

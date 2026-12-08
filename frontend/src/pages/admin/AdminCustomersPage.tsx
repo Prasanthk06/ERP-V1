@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, Eye, Pencil, Search, X } from 'lucide-react';
@@ -89,7 +90,7 @@ export const AdminCustomersPage: React.FC = () => {
   const { data: ordersList } = useQuery({
     queryKey: ['admin-orders-all'],
     queryFn: () => adminService.getOrders({ page: 1, pageSize: 50 }),
-    enabled: Boolean(selectedCustomer),
+    enabled: Boolean(selectedCustomer) && isAdmin,
   });
 
   const customers = data?.items ?? [];
@@ -106,7 +107,9 @@ export const AdminCustomersPage: React.FC = () => {
         <div>
           <h1 className="font-display text-2xl font-bold text-navy-900">Customer Management</h1>
           <p className="mt-1 text-xs text-slate-600">
-            Inspect client profiles, order totals, verified payment status, and onboarding progress.
+            {isAdmin
+              ? 'Inspect client profiles, order totals, verified payment status, and onboarding progress.'
+              : 'Review customer contact details and onboarding progress.'}
           </p>
         </div>
       </div>
@@ -168,8 +171,8 @@ export const AdminCustomersPage: React.FC = () => {
                 <tr>
                   <th className="px-4 py-3">Customer</th>
                   <th className="px-4 py-3">Company</th>
-                  <th className="px-4 py-3">Orders</th>
-                  <th className="px-4 py-3">Payment</th>
+                  {isAdmin && <th className="px-4 py-3">Orders</th>}
+                  {isAdmin && <th className="px-4 py-3">Payment</th>}
                   <th className="px-4 py-3">Onboarding</th>
                   <th className="px-4 py-3 text-right">Details</th>
                 </tr>
@@ -182,10 +185,12 @@ export const AdminCustomersPage: React.FC = () => {
                       <p className="text-slate-500">{customer.email}</p>
                     </td>
                     <td className="px-4 py-3.5 text-slate-700">{customer.companyName}</td>
-                    <td className="px-4 py-3.5 tabular-nums">{customer.totalOrders}</td>
-                    <td className="px-4 py-3.5">
-                      <PaymentStatusBadge status={customer.latestPaymentStatus} />
-                    </td>
+                    {isAdmin && <td className="px-4 py-3.5 tabular-nums">{customer.totalOrders}</td>}
+                    {isAdmin && (
+                      <td className="px-4 py-3.5">
+                        <PaymentStatusBadge status={customer.latestPaymentStatus} />
+                      </td>
+                    )}
                     <td className="px-4 py-3.5">
                       <OnboardingStatusBadge status={customer.onboardingStatus} />
                     </td>
@@ -222,7 +227,7 @@ export const AdminCustomersPage: React.FC = () => {
         </div>
       )}
 
-      {selectedCustomer && (
+      {selectedCustomer && createPortal(
         <section
           role="dialog"
           aria-modal="true"
@@ -251,7 +256,7 @@ export const AdminCustomersPage: React.FC = () => {
 
               <div className="flex items-center gap-2.5">
                 <OnboardingStatusBadge status={selectedCustomer.onboardingStatus} />
-                <PaymentStatusBadge status={selectedCustomer.latestPaymentStatus} />
+                {isAdmin && <PaymentStatusBadge status={selectedCustomer.latestPaymentStatus} />}
                 <button
                   type="button"
                   onClick={() => { setSelectedCustomer(null); }}
@@ -293,12 +298,12 @@ export const AdminCustomersPage: React.FC = () => {
                 </div>
               </div>
 
-              <CustomerInvoiceHistory key={selectedCustomer.id} customer={selectedCustomer} portal={isAdmin ? 'admin' : 'agent'} />
+              {isAdmin && <CustomerInvoiceHistory key={selectedCustomer.id} customer={selectedCustomer} portal="admin" />}
 
 
 
-              <div className="grid gap-6 lg:grid-cols-2">
-                <div className="rounded-[20px] border border-[#E8EDF4] bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
+              <div className={`grid gap-6 ${isAdmin ? 'lg:grid-cols-2' : ''}`}>
+                {isAdmin && <div className="rounded-[20px] border border-[#E8EDF4] bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
                   <h3 className="font-display text-base font-bold text-[#0F172A]">
                     Purchased Services &amp; Orders
                   </h3>
@@ -322,7 +327,7 @@ export const AdminCustomersPage: React.FC = () => {
                       ))}
                     </div>
                   )}
-                </div>
+                </div>}
 
                 <div className="rounded-[20px] border border-[#E8EDF4] bg-white p-6 shadow-[0_2px_12px_-4px_rgba(15,23,42,0.04)]">
                   <h3 className="font-display text-base font-bold text-[#0F172A]">
@@ -351,7 +356,8 @@ export const AdminCustomersPage: React.FC = () => {
               </div>
             </div>
           </div>
-        </section>
+        </section>,
+        document.body,
       )}
 
       {editingCustomer && (

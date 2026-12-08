@@ -19,7 +19,7 @@
     "prisma": "^6.19.0"
   },
   "scripts": {
-    "predev": "node scripts/ensure-local-db.mjs",
+    "predev": "node scripts/ensure-local-db.mjs && prisma generate",
     "start": "node server.js",
     "dev": "nodemon server.js",
     "db:start": "npx prisma dev start lin-erp",

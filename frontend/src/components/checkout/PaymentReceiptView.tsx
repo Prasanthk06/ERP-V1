@@ -1,16 +1,12 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   AlertCircle,
-  ArrowRight,
   Ban,
   Check,
   CheckCircle2,
-  ChevronDown,
   Clock,
-  Copy,
   Download,
   Loader2,
-  Printer,
   RefreshCw,
   ShieldCheck,
   WifiOff,
@@ -22,7 +18,7 @@ import { PaymentProviderLogo } from '@/components/checkout/PaymentBrandLogos';
 import type { ExtendedPaymentUiState } from '@/components/checkout/PaymentStatePanel';
 import { siteConfig } from '@/config/site.config';
 import type { PaymentProvider } from '@/types/domain.types';
-import { formatCurrency, formatDate, formatDateTime } from '@/utils/formatters';
+import { formatCurrency, formatDate } from '@/utils/formatters';
 import { cn } from '@/utils/cn';
 
 interface PaymentReceiptViewProps {
@@ -155,7 +151,6 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
   uiState,
   orderId,
   orderNumber,
-  serviceId,
   serviceName = 'Corporate Advisory Engagement',
   customerName = 'Corporate Client',
   customerEmail,
@@ -170,11 +165,8 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
   errorMessage,
   onRetryPayment,
   onReverifyStatus,
-  onProceedToOnboarding,
   onReturnToServices,
 }) => {
-  const [actionsOpen, setActionsOpen] = useState(false);
-
   const details = STATUS_DETAILS[uiState];
   const providerLabel = PROVIDER_DISPLAY[provider] || 'Corporate Gateway';
   const refCode = orderNumber || orderId;
@@ -193,61 +185,9 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
   const issuedDateStr = formatDate(createdAt || verifiedAt || new Date().toISOString());
   const verifiedDateStr = formatDate(verifiedAt || createdAt || new Date().toISOString());
 
-  const handlePrint = () => {
-    setActionsOpen(false);
+  const handleDownloadInvoice = () => {
     window.print();
-  };
-
-  const handleCopyRef = async () => {
-    setActionsOpen(false);
-    try {
-      await navigator.clipboard.writeText(refCode);
-      toast.success(`Copied reference ${refCode}`);
-    } catch {
-      toast.info(`Reference: ${refCode}`);
-    }
-  };
-
-  const handleDownloadReceipt = () => {
-    setActionsOpen(false);
-    const lines = [
-      `${siteConfig.companyName} — OFFICIAL PAYMENT RECEIPT`,
-      `====================================================`,
-      `Receipt / Invoice Number: ${refCode}`,
-      `Order ID: ${orderId}`,
-      `Issued Date: ${issuedDateStr}`,
-      `Verified Date: ${verifiedDateStr}`,
-      `Status: ${details.pillLabel} (${details.heading})`,
-      ``,
-      `Billed To:`,
-      `  ${customerName}`,
-      `  ${companyName}`,
-      customerEmail ? `  ${customerEmail}` : '',
-      ``,
-      `Line Items:`,
-      `  1 Engagement | ${serviceName}`,
-      `  Net Subtotal: ${formatCurrency(computedSubtotal, currency)}`,
-      `  Tax (${taxRatePercent}%): ${formatCurrency(computedTax, currency)}`,
-      `  Total (${currency}): ${formatCurrency(finalPayableAmount, currency)}`,
-      ``,
-      `Payment Details:`,
-      `  Provider: ${providerLabel}`,
-      `  Payment Reference: ${refCode}`,
-      `  Company Registration: Pending Final Sign-Off`,
-    ]
-      .filter(Boolean)
-      .join('\n');
-
-    const blob = new Blob([lines], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `receipt-${refCode}.txt`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    toast.success(`Downloaded receipt-${refCode}.txt`);
+    toast.success('Use Save as PDF in the print dialog to download your invoice.');
   };
 
   const renderStatusIcon = () => {
@@ -342,52 +282,14 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
             })}
           </nav>
 
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setActionsOpen((prev) => !prev)}
-              aria-expanded={actionsOpen}
-              className="inline-flex items-center gap-1.5 rounded-sm border border-slate-300 bg-gradient-to-b from-white to-slate-100 px-3.5 py-1.5 text-xs font-semibold text-[#1D4ED8] shadow-sm transition-colors hover:border-slate-400 hover:text-navy-900"
-            >
-              <span>Actions</span>
-              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-            </button>
-
-            {actionsOpen && (
-              <div
-                role="menu"
-                className="absolute right-0 z-20 mt-1.5 w-52 rounded-sm border border-slate-300 bg-white py-1 shadow-elevated"
-              >
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={handlePrint}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 hover:text-navy-900"
-                >
-                  <Printer className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                  Print / Save PDF
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={handleDownloadReceipt}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 hover:text-navy-900"
-                >
-                  <Download className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                  Download Receipt (.txt)
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={handleCopyRef}
-                  className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-slate-700 hover:bg-slate-50 hover:text-navy-900"
-                >
-                  <Copy className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
-                  Copy Reference ({refCode})
-                </button>
-              </div>
-            )}
-          </div>
+          <button
+            type="button"
+            onClick={handleDownloadInvoice}
+            className="inline-flex items-center gap-2 rounded-md bg-[#123B70] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#0B2F5C]"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Download Invoice
+          </button>
         </div>
 
         {/* Formal Paper Invoice / Receipt Sheet */}
@@ -428,7 +330,7 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
 
             <div className="text-left sm:text-right">
               <h1 className="font-display text-xl font-normal tracking-tight text-navy-900 sm:text-2xl">
-                RECEIPT <span className="font-bold">{refCode}</span>
+                INVOICE <span className="font-bold">{refCode}</span>
               </h1>
               <p className="mt-1.5 text-sm font-medium text-navy-900">{issuedDateStr}</p>
               <p className="mt-0.5 text-xs text-slate-600">
@@ -487,47 +389,15 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
             </table>
           </div>
 
-          {/* Payment Details & Corporate Metadata Footer */}
-          <div className="mt-10 grid gap-8 border-t border-slate-200 pt-7 sm:grid-cols-2">
-            <div>
-              <h2 className="font-display text-lg font-bold text-navy-900">Payment Details</h2>
-              <div className="mt-2.5 space-y-1 text-xs leading-relaxed text-slate-700">
-                <p className="font-medium text-navy-900">{providerLabel}</p>
-                <p>
-                  <span className="font-bold text-navy-900">Gateway Order ID:</span>{' '}
-                  <span className="font-mono">{orderId}</span>
-                </p>
-                <p>
-                  <span className="font-bold text-navy-900">Payment Reference:</span>{' '}
-                  <span className="font-mono">{refCode}</span>
-                </p>
-                <p>
-                  <span className="font-bold text-navy-900">Settlement State:</span>{' '}
-                  {details.pillLabel}
-                </p>
+          {uiState === 'payment_successful' && (
+            <div className="mt-8 flex items-start gap-3 border-t border-emerald-200 pt-5 text-emerald-800">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+              <div>
+                <p className="text-sm font-bold">Payment completed successfully</p>
+                <p className="mt-1 text-xs">Thank you for choosing Lin &amp; S Corporation.</p>
               </div>
             </div>
-
-            <div>
-              <h2 className="font-display text-lg font-bold text-navy-900">Other Information</h2>
-              <div className="mt-2.5 space-y-1 text-xs leading-relaxed text-slate-700">
-                <p>
-                  <span className="font-bold text-navy-900">Company Registration Number:</span>{' '}
-                  Pending Final Sign-Off
-                </p>
-                {serviceId && (
-                  <p>
-                    <span className="font-bold text-navy-900">Service Code:</span>{' '}
-                    <span className="font-mono">{serviceId}</span>
-                  </p>
-                )}
-                <p>
-                  <span className="font-bold text-navy-900">Verification Timestamp:</span>{' '}
-                  {verifiedAt ? formatDateTime(verifiedAt) : issuedDateStr}
-                </p>
-              </div>
-            </div>
-          </div>
+          )}
 
           <div className="mt-7 flex items-start gap-2 text-xs font-semibold text-navy-900">
             <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-corporate-blue" aria-hidden="true" />
@@ -540,7 +410,12 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
       </div>
 
       {/* Right 4-col Metadata Summary + Live Gateway Status Card */}
-      <aside className="print-hidden lg:col-span-4 space-y-5">
+      <aside
+        className={cn(
+          'print-hidden lg:col-span-4 space-y-5',
+          uiState === 'payment_successful' && 'hidden'
+        )}
+      >
         {/* Top Metadata Card (Total value, Created, Verified, Contact, Links) */}
         <div className="rounded-md border border-slate-300 bg-[#ECEFF4] p-5 shadow-subtle">
           <p className="text-xs font-medium text-slate-600">Total value</p>
@@ -561,25 +436,6 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
               <dt className="text-slate-600">Contact</dt>
               <dd className="mt-0.5 font-semibold text-[#1D4ED8]">
                 {companyName || customerName}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-slate-600">Receipt Actions</dt>
-              <dd className="mt-1 flex flex-col gap-1">
-                <button
-                  type="button"
-                  onClick={handlePrint}
-                  className="inline-flex items-center gap-1 text-left font-semibold text-[#1D4ED8] hover:underline"
-                >
-                  Print / Save PDF <span aria-hidden="true">→</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleDownloadReceipt}
-                  className="inline-flex items-center gap-1 text-left font-semibold text-[#1D4ED8] hover:underline"
-                >
-                  Download Receipt <span aria-hidden="true">→</span>
-                </button>
               </dd>
             </div>
           </dl>
@@ -621,13 +477,6 @@ export const PaymentReceiptView: React.FC<PaymentReceiptViewProps> = ({
           )}
 
           <div className="mt-5 flex flex-col gap-2.5 border-t border-slate-200 pt-4">
-            {uiState === 'payment_successful' && onProceedToOnboarding && (
-              <Button type="button" size="lg" className="w-full" onClick={onProceedToOnboarding}>
-                Continue to 5-Question Onboarding
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            )}
-
             {(uiState === 'payment_pending' || uiState === 'network_failure') &&
               onReverifyStatus && (
                 <Button type="button" variant="primary" className="w-full" onClick={onReverifyStatus}>

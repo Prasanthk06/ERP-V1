@@ -39,6 +39,7 @@ export interface StaffMember {
 
 interface AdminDispatchRosterProps {
   roster: StaffMember[];
+  superTechnicianMode?: boolean;
 }
 
 const AVAILABILITY_STYLES: Record<StaffMember['availability'], string> = {
@@ -85,8 +86,9 @@ const PRESENCE_STYLES = {
   },
 };
 
-export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster }) => {
+export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster, superTechnicianMode = false }) => {
   const queryClient = useQueryClient();
+  const techniciansEndpoint = superTechnicianMode ? '/super-tech/technicians' : '/admin/technicians';
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -97,11 +99,11 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
 
   const createStaffMutation = useMutation({
     mutationFn: async () => {
-      const { data } = await apiClient.post('/admin/technicians', {
+      const { data } = await apiClient.post(techniciansEndpoint, {
         name,
         email,
         password,
-        role,
+        role: superTechnicianMode ? 'AGENT' : role,
         maxConcurrentCalls: maxCalls,
       });
       return data.data;
@@ -114,7 +116,7 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
       setShowCreateForm(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin-dispatch-overview'] }),
-        queryClient.invalidateQueries({ queryKey: ['admin-employees'] }),
+        queryClient.invalidateQueries({ queryKey: [superTechnicianMode ? 'super-tech-employees' : 'admin-employees'] }),
       ]);
     },
     onError: (err) => {
@@ -124,12 +126,12 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
 
   const toggleStatusMutation = useMutation({
     mutationFn: async ({ id, active }: { id: string; active: boolean }) => {
-      await apiClient.patch(`/admin/technicians/${id}`, { active });
+      await apiClient.patch(`${techniciansEndpoint}/${id}`, { active });
     },
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin-dispatch-overview'] }),
-        queryClient.invalidateQueries({ queryKey: ['admin-employees'] }),
+        queryClient.invalidateQueries({ queryKey: [superTechnicianMode ? 'super-tech-employees' : 'admin-employees'] }),
       ]);
     },
     onError: (err) => {
@@ -139,14 +141,14 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
 
   const removeStaffMutation = useMutation({
     mutationFn: async (id: string) => {
-      await apiClient.delete(`/admin/technicians/${id}`);
+      await apiClient.delete(`${techniciansEndpoint}/${id}`);
     },
     onSuccess: async () => {
       toast.success('Employee removed from roster.');
       setConfirmRemoveId(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin-dispatch-overview'] }),
-        queryClient.invalidateQueries({ queryKey: ['admin-employees'] }),
+        queryClient.invalidateQueries({ queryKey: [superTechnicianMode ? 'super-tech-employees' : 'admin-employees'] }),
       ]);
     },
     onError: (err) => {
@@ -156,8 +158,8 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !email.trim() || password.length < 12) {
-      toast.error('Enter name, valid email, and a password of at least 12 characters.');
+    if (!name.trim() || !email.trim() || password.length < 15) {
+      toast.error('Enter name, valid email, and a password of at least 15 characters.');
       return;
     }
     createStaffMutation.mutate();
@@ -191,7 +193,7 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
           ) : (
             <>
               <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Add Employee / Super Tech</span>
+              <span>{superTechnicianMode ? 'Add Employee' : 'Add Employee / Super Tech'}</span>
             </>
           )}
         </button>
@@ -222,22 +224,22 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
             type="password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            placeholder="Password (12+ chars)"
+            placeholder="Password (15+ chars)"
             className="rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-[#0B1B35]"
             required
           />
           <div className="flex gap-2">
-            <select
-              value={role}
-              onChange={(e) =>
-                setRole(e.target.value as 'AGENT' | 'SUPER_TECHNICIAN')
-              }
-              aria-label="Portal Role"
-              className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-[#0B1B35]"
-            >
-              <option value="AGENT">Employee</option>
-              <option value="SUPER_TECHNICIAN">Super Technician</option>
-            </select>
+            {!superTechnicianMode && (
+              <select
+                value={role}
+                onChange={(e) => setRole(e.target.value as 'AGENT' | 'SUPER_TECHNICIAN')}
+                aria-label="Portal Role"
+                className="flex-1 rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-[#0B1B35]"
+              >
+                <option value="AGENT">Employee</option>
+                <option value="SUPER_TECHNICIAN">Super Technician</option>
+              </select>
+            )}
             <input
               type="number"
               min={1}
@@ -335,14 +337,14 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
                   </p>
                 )}
 
-                <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-[#E8EDF4] bg-white p-2.5 text-[11px]">
+                <div className={`mt-3 grid ${superTechnicianMode ? 'grid-cols-1' : 'grid-cols-2'} gap-2 rounded-xl border border-[#E8EDF4] bg-white p-2.5 text-[11px]`}>
                   <div>
                     <p className="text-slate-400">Completed</p>
                     <p className="font-mono text-xs font-bold text-[#0F172A] tabular-nums">
                       {member.completedProjects ?? 0} Projects
                     </p>
                   </div>
-                  <div className="text-right">
+                  {!superTechnicianMode && <div className="text-right">
                     <p className="text-slate-500">Paid invoice revenue</p>
                     <p className="font-mono text-xs font-bold text-emerald-700 tabular-nums">
                       {member.earnings?.length
@@ -351,7 +353,7 @@ export const AdminDispatchRoster: React.FC<AdminDispatchRosterProps> = ({ roster
                           ))
                         : '0'}
                     </p>
-                  </div>
+                  </div>}
                 </div>
               </div>
 

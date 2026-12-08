@@ -33,6 +33,9 @@ const AdminServicesPage = lazy(() =>
 const AdminEmployeesPage = lazy(() =>
   import('@/pages/admin/AdminEmployeesPage').then((m) => ({ default: m.AdminEmployeesPage }))
 );
+const SuperTechEmployeesPage = lazy(() =>
+  import('@/pages/admin/SuperTechEmployeesPage').then((m) => ({ default: m.SuperTechEmployeesPage }))
+);
 const AdminOrdersPage = lazy(() =>
   import('@/pages/admin/AdminOrdersPage').then((m) => ({ default: m.AdminOrdersPage }))
 );
@@ -79,6 +82,10 @@ export const AppRouter: React.FC = () => {
             <Route path="/technician/dashboard" element={<Navigate to="/employee/dashboard" replace />} />
             <Route path="/super-tech/dashboard" element={<AdminDashboardPage />} />
             <Route path="/super-tech/customers" element={<AdminCustomersPage />} />
+            <Route element={<ProtectedAdminRoute allowedRoles={['SUPER_TECHNICIAN']} />}>
+              <Route path="/super-tech/employees" element={<SuperTechEmployeesPage />} />
+              <Route path="/super-tech/settings" element={<AdminSettingsPage />} />
+            </Route>
             <Route path="/admin/conversations" element={<AdminConversationsPage />} />
 
             {/* Admin-Only Complete Platform Access */}

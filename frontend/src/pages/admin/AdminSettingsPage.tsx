@@ -12,6 +12,7 @@ import { useAppStore } from '@/store/useAppStore';
 
 export const AdminSettingsPage: React.FC = () => {
   const adminUser = useAppStore((s) => s.adminUser);
+  const isAdmin = adminUser?.backendRole === 'ADMIN' || adminUser?.role === 'super_admin';
   const queryClient = useQueryClient();
   const [resetOpen, setResetOpen] = useState(false);
 
@@ -37,7 +38,7 @@ export const AdminSettingsPage: React.FC = () => {
     <div className="space-y-6 max-w-4xl">
       <div>
         <h1 className="font-display text-2xl font-bold text-navy-900">
-          Platform &amp; Admin Settings
+          {isAdmin ? 'Platform & Admin Settings' : 'Portal Settings'}
         </h1>
         <p className="mt-1 text-xs text-slate-600">
           Active session permissions, backend integration configuration, and feature governance.
@@ -47,7 +48,7 @@ export const AdminSettingsPage: React.FC = () => {
       <div className="border border-slate-200 bg-white p-6 shadow-subtle space-y-4">
         <div className="flex items-center gap-2 font-display text-base font-bold text-navy-900">
           <Shield className="h-4 w-4 text-corporate-blue" />
-          Authenticated Administrator Profile
+          {isAdmin ? 'Administrator Profile' : 'Super Technician Profile'}
         </div>
         <div className="grid gap-4 text-xs sm:grid-cols-3">
           <div>
@@ -100,16 +101,18 @@ export const AdminSettingsPage: React.FC = () => {
               {env.enableAiChat ? 'Enabled' : 'Disabled'}
             </Badge>
           </div>
-          <div className="flex items-center justify-between py-3">
-            <span className="text-slate-600">Backend Refund Permission</span>
-            <Badge variant={adminUser?.permissions.issueRefunds ? 'success' : 'neutral'}>
-              {adminUser?.permissions.issueRefunds ? 'Granted' : 'Pending Backend Provisioning'}
-            </Badge>
-          </div>
+          {isAdmin && (
+            <div className="flex items-center justify-between py-3">
+              <span className="text-slate-600">Backend Refund Permission</span>
+              <Badge variant={adminUser?.permissions.issueRefunds ? 'success' : 'neutral'}>
+                {adminUser?.permissions.issueRefunds ? 'Granted' : 'Pending Backend Provisioning'}
+              </Badge>
+            </div>
+          )}
         </div>
       </div>
 
-      {env.useMockApi && (
+      {isAdmin && env.useMockApi && (
         <div className="border border-amber-200 bg-amber-50 p-6 space-y-3">
           <h2 className="font-display text-sm font-bold text-amber-950">
             Demonstration Data Controls

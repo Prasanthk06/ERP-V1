@@ -32,7 +32,7 @@ export const AdminPaymentsPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="rounded-3xl border border-indigo-100 bg-gradient-to-r from-white via-indigo-50/70 to-blue-50 px-6 py-5 shadow-sm">
+      <div className="rounded-3xl border border-indigo-100 bg-white px-6 py-5 shadow-sm">
         <p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">Finance workspace</p>
         <h1 className="mt-1 font-display text-2xl font-bold text-navy-900">Payments</h1>
         <p className="mt-1 text-sm text-slate-600">
@@ -149,13 +149,14 @@ export const AdminPaymentsPage: React.FC = () => {
         open={Boolean(selectedTx)}
         onClose={() => { setSelectedTx(null); setShowInvoice(false); }}
         variant="fullscreen"
+        contentClassName="!p-0"
         title={`Transaction ${selectedTx?.transactionId ?? ''}`}
         description={selectedTx?.serviceName}
       >
         {selectedTx && (
-          <div className="mx-auto w-full max-w-5xl space-y-5 py-2 text-sm">
+          <div className="w-full space-y-5 p-4 text-sm sm:p-6">
             <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-              <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-blue-900 px-5 py-6 text-white sm:px-7">
+              <div className="bg-[#0B1B35] px-5 py-6 text-white sm:px-7">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-200">Payment record</p><h2 className="mt-1 break-all font-mono text-sm font-bold !text-white sm:text-base">{selectedTx.transactionId}</h2><p className="mt-2 text-sm text-indigo-100">{selectedTx.serviceName}</p></div>
                   <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3"><p className="text-xs text-indigo-100">Recorded amount</p><p className="mt-1 font-display text-2xl font-bold tabular-nums">{formatCurrency(selectedTx.amount, selectedTx.currency)}</p></div>

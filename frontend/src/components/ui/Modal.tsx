@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { motion } from 'motion/react';
 import { X } from 'lucide-react';
 import { useReducedMotionPreference } from '@/hooks/useReducedMotionPreference';
@@ -10,6 +11,7 @@ interface ModalProps {
   title: string;
   description?: string;
   children: React.ReactNode;
+  contentClassName?: string;
   size?: 'md' | 'lg' | 'xl';
   variant?: 'modal' | 'drawer' | 'fullscreen';
 }
@@ -20,6 +22,7 @@ export const Modal: React.FC<ModalProps> = ({
   title,
   description,
   children,
+  contentClassName,
   size = 'lg',
   variant = 'modal',
 }) => {
@@ -81,13 +84,13 @@ export const Modal: React.FC<ModalProps> = ({
               <X className="h-5 w-5" />
             </button>
           </div>
-          <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>
+          <div className={cn('flex-1 overflow-y-auto px-6 py-6', contentClassName)}>{children}</div>
         </motion.div>
       </div>
     );
   }
 
-  return (
+  return createPortal((
     <div
       className={cn('fixed inset-0 z-50 flex items-center justify-center', variant !== 'fullscreen' && 'p-4')}
       role="dialog"
@@ -111,7 +114,10 @@ export const Modal: React.FC<ModalProps> = ({
           variant === 'fullscreen' ? 'h-[100dvh]' : cn('max-h-[90vh] rounded-sm border border-slate-200 shadow-elevated', sizeMap[size])
         )}
       >
-        <div className="flex items-start justify-between border-b border-slate-200 px-6 py-5">
+        <div className={cn(
+          'flex items-start justify-between border-b border-slate-200',
+          variant === 'fullscreen' ? 'px-5 py-3' : 'px-6 py-5'
+        )}>
           <div>
             <h2 className="break-all text-lg font-bold text-navy-900">{title}</h2>
             {description && <p className="mt-1 text-sm text-slate-600">{description}</p>}
@@ -125,8 +131,8 @@ export const Modal: React.FC<ModalProps> = ({
             <X className="h-5 w-5" />
           </button>
         </div>
-        <div className="flex-1 overflow-y-auto px-6 py-6">{children}</div>
+        <div className={cn('flex-1 overflow-y-auto px-6 py-6', contentClassName)}>{children}</div>
       </motion.div>
     </div>
-  );
+  ), document.body);
 };

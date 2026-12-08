@@ -298,7 +298,7 @@ export const AdminCustomersPage: React.FC = () => {
                 </div>
               </div>
 
-              {<CustomerInvoiceHistory key={selectedCustomer.id} customer={selectedCustomer} portal="admin" />}
+              <CustomerInvoiceHistory  key={selectedCustomer.id} customer={selectedCustomer}  portal={isAdmin ? "admin" : "agent"}/>
 
 
 

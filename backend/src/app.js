@@ -3,7 +3,6 @@ import express from "express";
 import cors from "cors";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
-
 import prisma from "./config/prisma.js";
 
 // ==================== ROUTE IMPORTS ====================
@@ -17,6 +16,7 @@ import onboardingRoutes from "./routes/onboarding.route.js";
 //import supportRoutes from "./routes/support.route.js";
 import agentRoutes from "./routes/agent.route.js";
 import adminRoutes from "./routes/admin.route.js";
+import superTechRoutes from "./routes/super-tech.route.js";
 import invoiceRoutes from "./routes/invoice.route.js";
 
 // ==================== ERROR MIDDLEWARE ====================
@@ -63,7 +63,6 @@ const apiLimiter = rateLimit({
         message: "Too many requests. Try again later."
     }
 });
-
 const supportLimiter = rateLimit({
     windowMs: 60 * 1000,
     limit: 120,
@@ -163,6 +162,7 @@ app.use("/api/agent", supportLimiter, agentRoutes);
 // ==================== ADMIN DISPATCH & PORTAL ====================
 
 app.use("/api/admin", apiLimiter, adminRoutes);
+app.use("/api/super-tech", apiLimiter, superTechRoutes);
 
 // ==================== INVOICE MANAGEMENT =================
 

@@ -64,16 +64,19 @@ export const AdminLoginPage: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[radial-gradient(ellipse_at_top,#EAF1FF_0%,#F8FAFC_52%,#EEF2F7_100%)] px-4">
+    <div className="fixed inset-0 flex h-[100dvh] w-full flex-col items-center justify-center overflow-hidden bg-[#F4F7FB] px-4">
       {/* Subtle architectural background grid */}
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 bg-[linear-gradient(to_right,rgba(15,23,42,0.035)_1px,transparent_1px),linear-gradient(to_bottom,rgba(15,23,42,0.035)_1px,transparent_1px)] bg-[size:48px_48px]"
       />
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 h-80 w-[560px] -translate-x-1/2 rounded-full bg-[#2563EB]/[0.08] blur-3xl"
-      />
+      <div aria-hidden="true" className="login-atmosphere pointer-events-none absolute inset-0 overflow-hidden">
+        <span className="login-orb login-orb--large motion-safe:animate-[loginFloat_16s_ease-in-out_infinite]" />
+        <span className="login-orb login-orb--medium motion-safe:animate-[loginFloat_20s_ease-in-out_infinite]" />
+        <span className="login-orb login-orb--small motion-safe:animate-[loginFloat_12s_ease-in-out_infinite]" />
+        <span className="login-orbit login-orbit--one motion-safe:animate-[loginOrbit_28s_linear_infinite]" />
+        <span className="login-orbit login-orbit--two motion-safe:animate-[loginOrbit_36s_linear_infinite_reverse]" />
+      </div>
 
       {/* Top Back to Website Navigation */}
       <div className="absolute left-5 top-5 z-20 sm:left-8 sm:top-7">
@@ -95,8 +98,9 @@ export const AdminLoginPage: React.FC = () => {
             </Link>
 
             <h1 className="mt-5 font-display text-2xl font-bold tracking-tight text-[#0F172A]">
-              Login
+              Welcome back
             </h1>
+            <p className="mt-1.5 text-sm text-slate-600">Sign in to your operations portal</p>
           </div>
 
           {sessionExpired && (
@@ -219,12 +223,12 @@ export const AdminLoginPage: React.FC = () => {
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </button>
           </form>
-        </div>
 
-        <p className="mt-5 flex items-center justify-center gap-1.5 text-center text-xs text-slate-500">
-          <ShieldCheck className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
-          <span>JWT Secured • Authorized Novaline Labs Personnel Only</span>
-        </p>
+          <p className="mt-5 flex items-center justify-center gap-1.5 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+            <span>Secure access for authorised Novaline Labs personnel</span>
+          </p>
+        </div>
       </div>
     </div>
   );

@@ -86,6 +86,13 @@ enum InvoiceSource {
   DIRECT_CALL
 }
 
+enum EscalationStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  CANCELLED
+}
+
 // ==================== USERS ====================
 
 model User {
@@ -99,12 +106,14 @@ model User {
   maxConcurrentCalls Int       @default(2)
   lastAssignedAt     DateTime?
 
-  customer         Customer?
-  assignedSupport  SupportSession[] @relation("AssignedAgent")
-  escalatedSupport SupportSession[] @relation("AssignedSuperTechnician")
-  closedSupport    SupportSession[] @relation("ClosedByStaff")
-  messages         Message[]
-  createdInvoices  Invoice[]        @relation("InvoiceCreatedBy")
+  customer                   Customer?
+  assignedSupport            SupportSession[]    @relation("AssignedAgent")
+  escalatedSupport           SupportSession[]    @relation("AssignedSuperTechnician")
+  closedSupport              SupportSession[]    @relation("ClosedByStaff")
+  messages                   Message[]
+  createdInvoices            Invoice[]           @relation("InvoiceCreatedBy")
+  escalationRequestsSent     EscalationRequest[] @relation("EscalationRequestedBy")
+  escalationRequestsReceived EscalationRequest[] @relation("EscalationRequestedTo")
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -234,6 +243,7 @@ model Answer {
 
   @@unique([onboardingId, questionId])
 }
+
 // ==================== SUPPORT ====================
 
 model SupportSession {
@@ -252,11 +262,12 @@ model SupportSession {
   guestTokenHash      String?          @unique
   guestTokenExpiresAt DateTime?
 
-  order           Order?   @relation(fields: [orderId], references: [id])
-  customer        Customer @relation(fields: [customerId], references: [id])
-  agent           User?    @relation("AssignedAgent", fields: [agentId], references: [id])
-  closedBy        User?    @relation("ClosedByStaff", fields: [closedById], references: [id])
-  superTechnician User?    @relation("AssignedSuperTechnician", fields: [superTechnicianId], references: [id])
+  order              Order?              @relation(fields: [orderId], references: [id])
+  customer           Customer            @relation(fields: [customerId], references: [id])
+  agent              User?               @relation("AssignedAgent", fields: [agentId], references: [id])
+  closedBy           User?               @relation("ClosedByStaff", fields: [closedById], references: [id])
+  superTechnician    User?               @relation("AssignedSuperTechnician", fields: [superTechnicianId], references: [id])
+  escalationRequests EscalationRequest[]
 
   messages Message[]
   invoices Invoice[]
@@ -268,11 +279,11 @@ model SupportSession {
   updatedAt   DateTime  @updatedAt
 
   @@index([status])
-@@index([agentId])
-@@index([superTechnicianId])
-@@index([customerId])
-@@index([orderId])
-@@index([closedById])
+  @@index([agentId])
+  @@index([superTechnicianId])
+  @@index([customerId])
+  @@index([orderId])
+  @@index([closedById])
 }
 
 // ==================== MESSAGES ====================
@@ -466,4 +477,23 @@ model InvoicePayment {
 
   @@index([invoiceId])
   @@index([status])
+}
+
+model EscalationRequest {
+  id            String           @id @default(uuid())
+  sessionId     String
+  requestedById String
+  requestedToId String
+  status        EscalationStatus @default(PENDING)
+
+  session     SupportSession @relation(fields: [sessionId], references: [id])
+  requestedBy User           @relation("EscalationRequestedBy", fields: [requestedById], references: [id])
+  requestedTo User           @relation("EscalationRequestedTo", fields: [requestedToId], references: [id])
+
+  createdAt   DateTime  @default(now())
+  respondedAt DateTime?
+
+  @@index([sessionId, status])
+  @@index([requestedToId, status])
+  @@index([requestedById])
 }

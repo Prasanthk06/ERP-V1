@@ -84,9 +84,9 @@ export const PaymentStatusPage: React.FC = () => {
         ) : (
           <div className="space-y-6">
             {effectiveState === 'payment_successful' && (
-              <div className="print-hidden rounded-sm border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs font-medium text-emerald-950">
-                Payment confirmed by backend. Review or print your official payment receipt below,
-                or continue directly to your five-question onboarding portal.
+              <div className="print-hidden rounded-md border border-emerald-300 bg-emerald-50 px-5 py-4 text-sm font-semibold text-emerald-950">
+                <p>Payment completed successfully.</p>
+                <p className="mt-1 font-normal">Thank you for choosing Lin &amp; S Corporation.</p>
               </div>
             )}
 
@@ -107,9 +107,6 @@ export const PaymentStatusPage: React.FC = () => {
               createdAt={verifiedStatus?.createdAt}
               verifiedAt={verifiedStatus?.verifiedAt}
               errorMessage={verifiedStatus?.failureReason}
-              onProceedToOnboarding={() =>
-                navigate(`/chat?orderId=${encodeURIComponent(orderId)}`)
-              }
               onReverifyStatus={() => {
                 setUiOverride(null);
                 refetch();

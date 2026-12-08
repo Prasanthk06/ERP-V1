@@ -305,7 +305,8 @@ export const adminService = {
     }
 
     const user = useAppStore.getState().adminUser;
-    const portal = user?.backendRole === 'ADMIN' || user?.role === 'super_admin' ? 'admin' : 'agent';
+    const isAdmin = user?.backendRole === 'ADMIN' || user?.role === 'super_admin';
+    const portal = isAdmin ? 'admin' : user?.backendRole === 'SUPER_TECHNICIAN' ? 'super-tech' : 'agent';
     const { data } = await apiClient.get<ApiResponse<Array<{
         id: string;
         name: string | null;

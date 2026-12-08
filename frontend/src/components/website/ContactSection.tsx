@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ArrowUpRight, CheckCircle2, Clock, Mail, MapPin, Phone, Send } from 'lucide-react';
+import { CheckCircle2, Clock, Mail, MapPin, Phone, Send } from 'lucide-react';
 import { toast } from 'sonner';
 import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
@@ -127,25 +127,6 @@ export const ContactSection: React.FC<ContactSectionProps> = ({ services }) => {
                 </div>
               </div>
 
-              <div className="border-t border-slate-100 pt-4">
-                <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                  Corporate Channels
-                </p>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {siteConfig.socialLinks.map((link) => (
-                    <a
-                      key={link.label}
-                      href={link.href}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-sm border border-slate-200 px-3 py-1.5 text-xs font-medium text-navy-900 hover:border-navy-900"
-                    >
-                      {link.label}
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </a>
-                  ))}
-                </div>
-              </div>
             </div>
           </div>
 
